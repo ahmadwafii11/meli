@@ -464,11 +464,11 @@ Expression merupakan struktur sintaksis yang menghasilkan suatu nilai.
 
 ```rust
 pub enum Expression {
-    Literal(Literal),
+    Literal(LiteralExpression), // lihat bagian 15
     Identifier(Identifier),
     Unary(UnaryExpression),
     Binary(BinaryExpression),
-    FunctionCall(FunctionCall),
+    Call(FunctionCall),
     Grouping(GroupingExpression),
     Range(RangeExpression),
     Array(ArrayExpression),
@@ -478,6 +478,8 @@ pub enum Expression {
 Daftar ini merupakan cakupan awal. Expression untuk tensor dan operasi ML dapat ditambahkan secara bertahap.
 
 ### 5.2. Literal
+
+Nilai literal disimpan dalam `Literal`. Dalam implementasi, nilai ini dibungkus `LiteralExpression { value, span }` (bagian 15.1).
 
 ```rust
 pub enum Literal {
@@ -1059,3 +1061,60 @@ Implementasi Rust harus tetap mengikuti Formal Syntax Design, Token Specificatio
 ---
 
 **End of AST Structure v0.1.0**
+
+---
+
+## 15. Implementasi Rust v0.1.0
+
+Bagian ini mencatat bentuk AST yang benar-benar diimplementasikan di `src/ast/`. Bila berbeda dari bagian 3-7, bagian ini yang berlaku.
+
+### 15.1. Penyimpangan dari rancangan
+
+| Rancangan | Implementasi | Alasan |
+|---|---|---|
+| `Expression::Literal(Literal)` | `Expression::Literal(LiteralExpression)` dengan `LiteralExpression { value: Literal, span: Span }` | Bagian 2.3 mewajibkan span di setiap node, tetapi enum `Literal` tidak punya tempat untuk span. Enum `Literal` sendiri tidak berubah. |
+| `Expression::FunctionCall` | `Expression::Call(FunctionCall)` | Nama varian dipersingkat; struct tetap `FunctionCall`. |
+| `name: String` pada deklarasi, fungsi, dan parameter; `variable: String` pada for loop; `module: Vec<String>` pada import | `Identifier { name, span }`; import menjadi `path: Vec<Identifier>` | Pesan error semantic analysis perlu menunjuk ke nama itu sendiri, bukan ke seluruh deklarasi. `ImportStatement.module` diganti nama menjadi `path`. |
+| `Parameter.type_annotation: Option<TypeExpression>` | `type_annotation: TypeExpression` (wajib) | Grammar mewajibkan tipe pada setiap parameter (`a: i32`). Parser menolak parameter tanpa tipe. |
+| `Assignment.target` | `target: Identifier` | Sama dengan baris di atas. |
+| `TypeExpression::Named(String)` dan `Generic { name, arguments }` | `Named(NamedType)` dan `Generic(GenericType)`, masing-masing membawa `span` | Tipe juga perlu lokasi untuk pesan error. `TypeArgument` tidak berubah. |
+
+### 15.2. Metode bantu
+
+- `Expression::span()`, `Statement::span()`, dan `TypeExpression::span()` mengembalikan span node tanpa perlu mencocokkan varian.
+- Semua node menurunkan `Debug, Clone, PartialEq`. `UnaryOperator` dan `BinaryOperator` juga `Copy, Eq`.
+
+### 15.3. Aturan span
+
+- Span sebuah node dimulai dari awal token pertamanya dan berakhir di akhir token terakhirnya.
+- Token `Newline`, `Indent`, dan `Dedent` tidak pernah masuk ke span. Span statement sederhana tidak mencakup line break di akhirnya.
+- Span `Block` dimulai dari statement pertama dan berakhir di statement terakhir; span statement bertingkat (`when`, `repeat`, `define function`) mencakup seluruh blok.
+- Span `Program` dari statement pertama sampai terakhir; program kosong memiliki span kosong di awal source.
+- Span `GroupingExpression` dan `FunctionCall` mencakup tanda kurungnya.
+
+### 15.4. Hal yang diputuskan Parser
+
+- Ekspresi memakai Pratt parser. Tingkat ikatan dari longgar ke ketat: `or`, `and`, perbandingan, range `..`, `+ -`, `* / % @`, unary (`-`, `not`), lalu pemanggilan fungsi.
+- `not` mengikat lebih kuat daripada perbandingan: `not x is equal to y` dibaca `(not x) is equal to y`. Untuk menegasikan perbandingan, tulis `not (x is equal to y)`.
+- Perbandingan dan range tidak boleh dirantai (`ChainedComparison`, `ChainedRange`). Sisi range adalah ekspresi aditif, sehingga `0..n + 1` dibaca `0..(n + 1)`.
+- Literal angka didecode ke `i64` atau `f64`. Nilai di luar jangkauan menghasilkan `IntegerOutOfRange` atau `FloatOutOfRange`. Karena tanda minus adalah operator unary, `-9223372036854775808` belum bisa ditulis.
+- Escape pada string dan char didecode oleh Parser; Lexer hanya menyimpan teks mentah.
+- Trailing comma ditolak pada argumen, array, dan parameter.
+- Parser tidak memeriksa tipe, tidak memeriksa apakah `return` berada di dalam fungsi, dan tidak memeriksa apakah `set` menyasar variabel `var`. Semua itu urusan semantic analysis.
+- Indexing (`xs[0]`) dan blok satu baris (`when x: show 1`) belum ada di v0.1.0 dan menghasilkan syntax error.
+
+### 15.5. Error
+
+`ParseError { kind, span }` dengan `ParseErrorKind`: `Lexical`, `UnexpectedToken`, `UnexpectedIndent`, `MissingExpression`, `MissingColon`, `MissingBlock`, `MissingNewline`, `MissingClosingDelimiter`, `InvalidOperatorSequence`, `ChainedComparison`, `ChainedRange`, `InvalidTypeAnnotation`, `InvalidFunctionDeclaration`, `InvalidConditionalStructure`, `IntegerOutOfRange`, `FloatOutOfRange`.
+
+Parser berhenti pada error pertama. Error recovery (butir 14 pada bagian 13) belum diimplementasikan.
+
+### 15.6. API
+
+```rust
+melilang::parser::parse(source: &str) -> Result<Program, ParseError>
+melilang::parser::parse_tokens(tokens: Vec<Token>) -> Result<Program, ParseError>
+melilang::lexer::tokenize(source: &str) -> Result<Vec<Token>, LexerError>
+```
+
+`tokenize` selalu menghasilkan daftar yang berakhir dengan satu token `Eof`, dan berhenti pada error lexical pertama.
