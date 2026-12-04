@@ -644,3 +644,22 @@ impl<'src> Lexer<'src> {
         }
     }
 }
+
+// Scans the whole source. 
+// The result always ends with an Eof token.
+// The first lexical error stops scanning and is returned.
+pub fn tokenize(source: &str) -> Result<Vec<Token>, LexerError> {
+    let mut lexer = Lexer::new(source);
+    let mut tokens = Vec::new();
+
+    loop {
+        let token = lexer.next_token()?;
+        let is_eof = token.kind == TokenKind::Eof;
+
+        tokens.push(token);
+
+        if is_eof {
+            return Ok(tokens);
+        }
+    }
+}
