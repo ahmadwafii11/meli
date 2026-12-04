@@ -1,0 +1,117 @@
+use crate::span::Span;
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Expression {
+    Literal(LiteralExpression),
+    Identifier(Identifier),
+    Unary(UnaryExpression),
+    Binary(BinaryExpression),
+    Call(FunctionCall),
+    Grouping(GroupingExpression),
+    Range(RangeExpression),
+    Array(ArrayExpression),
+}
+
+impl Expression {
+    pub fn span(&self) -> Span {
+        match self {
+            Expression::Literal(node) => node.span,
+            Expression::Identifier(node) => node.span,
+            Expression::Unary(node) => node.span,
+            Expression::Binary(node) => node.span,
+            Expression::Call(node) => node.span,
+            Expression::Grouping(node) => node.span,
+            Expression::Range(node) => node.span,
+            Expression::Array(node) => node.span,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Literal {
+    Integer(i64),
+    Float(f64),
+    Boolean(bool),
+    String(String),
+    Char(char),
+}
+
+// A literal value together with the place it was written.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LiteralExpression {
+    pub value: Literal,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Identifier {
+    pub name: String,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnaryOperator {
+    Negate,
+    Not,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct UnaryExpression {
+    pub operator: UnaryOperator,
+    pub operand: Box<Expression>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BinaryOperator {
+    Add,
+    Subtract,
+    Multiply,
+    Divide,
+    Modulo,
+    MatrixMultiply,
+    Equal,
+    NotEqual,
+    Greater,
+    Less,
+    GreaterEqual,
+    LessEqual,
+    And,
+    Or,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct BinaryExpression {
+    pub left: Box<Expression>,
+    pub operator: BinaryOperator,
+    pub right: Box<Expression>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct FunctionCall {
+    pub callee: Box<Expression>,
+    pub arguments: Vec<Expression>,
+    pub span: Span,
+}
+
+// Parentheses are kept in the tree so that source layout is not lost.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GroupingExpression {
+    pub expression: Box<Expression>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct RangeExpression {
+    pub start: Box<Expression>,
+    pub end: Box<Expression>,
+    pub inclusive: bool,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ArrayExpression {
+    pub elements: Vec<Expression>,
+    pub span: Span,
+}

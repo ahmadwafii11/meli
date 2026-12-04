@@ -1,0 +1,145 @@
+use super::expression::{Expression, Identifier};
+use super::types::TypeExpression;
+use crate::span::Span;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Program {
+    pub statements: Vec<Statement>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Statement {
+    VariableDeclaration(VariableDeclaration),
+    ConstantDeclaration(ConstantDeclaration),
+    Assignment(Assignment),
+    FunctionDefinition(FunctionDefinition),
+    Conditional(Conditional),
+    ForLoop(ForLoop),
+    WhileLoop(WhileLoop),
+    Return(ReturnStatement),
+    Show(ShowStatement),
+    Import(ImportStatement),
+    Expression(ExpressionStatement),
+}
+
+impl Statement {
+    pub fn span(&self) -> Span {
+        match self {
+            Statement::VariableDeclaration(node) => node.span,
+            Statement::ConstantDeclaration(node) => node.span,
+            Statement::Assignment(node) => node.span,
+            Statement::FunctionDefinition(node) => node.span,
+            Statement::Conditional(node) => node.span,
+            Statement::ForLoop(node) => node.span,
+            Statement::WhileLoop(node) => node.span,
+            Statement::Return(node) => node.span,
+            Statement::Show(node) => node.span,
+            Statement::Import(node) => node.span,
+            Statement::Expression(node) => node.span,
+        }
+    }
+}
+
+// `let x: i32 be 1` (immutable) or `var x be 1` (mutable).
+#[derive(Debug, Clone, PartialEq)]
+pub struct VariableDeclaration {
+    pub mutable: bool,
+    pub name: Identifier,
+    pub type_annotation: Option<TypeExpression>,
+    pub value: Expression,
+    pub span: Span,
+}
+
+// `define MAX as 100`
+#[derive(Debug, Clone, PartialEq)]
+pub struct ConstantDeclaration {
+    pub name: Identifier,
+    pub value: Expression,
+    pub span: Span,
+}
+
+// `set x to 2`
+#[derive(Debug, Clone, PartialEq)]
+pub struct Assignment {
+    pub target: Identifier,
+    pub value: Expression,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Parameter {
+    pub name: Identifier,
+    pub type_annotation: TypeExpression,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Block {
+    pub statements: Vec<Statement>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct FunctionDefinition {
+    pub name: Identifier,
+    pub parameters: Vec<Parameter>,
+    pub return_type: Option<TypeExpression>,
+    pub body: Block,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ConditionalBranch {
+    pub condition: Expression,
+    pub body: Block,
+    pub span: Span,
+}
+
+// `when` plus any number of `otherwise when` branches, then an optional `otherwise`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Conditional {
+    pub branches: Vec<ConditionalBranch>,
+    pub else_body: Option<Block>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ForLoop {
+    pub variable: Identifier,
+    pub iterable: Expression,
+    pub body: Block,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct WhileLoop {
+    pub condition: Expression,
+    pub body: Block,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReturnStatement {
+    pub value: Option<Expression>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ShowStatement {
+    pub value: Expression,
+    pub span: Span,
+}
+
+// `use ml.layers` -> path = ["ml", "layers"]
+#[derive(Debug, Clone, PartialEq)]
+pub struct ImportStatement {
+    pub path: Vec<Identifier>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExpressionStatement {
+    pub expression: Expression,
+    pub span: Span,
+}
