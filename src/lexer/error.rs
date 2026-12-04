@@ -1,4 +1,4 @@
-use super::span::Span;
+use crate::span::Span;
 
 // Represents the category of a lexical error in MeliLang
 #[derive(Debug, Clone, PartialEq, Eq)]

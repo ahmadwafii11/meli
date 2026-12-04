@@ -1,4 +1,4 @@
-use super::span::Position;
+use crate::span::Position;
 
 // Reads characters from MeliLang source code
 // Cursor is responsible only for source navigation and position tracking.

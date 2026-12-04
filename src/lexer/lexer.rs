@@ -4,7 +4,7 @@ use super::cursor::Cursor;
 use super::{LexerError, LexerErrorKind};
 use super::{Token, TokenKind};
 
-use crate::lexer::span::{Position, Span};
+use crate::span::{Position, Span};
 
 // Converts MeliLang source code into a token stream
 pub struct Lexer<'src> {
