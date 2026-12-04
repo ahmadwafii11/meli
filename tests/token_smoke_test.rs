@@ -1,4 +1,4 @@
-use melilang::lexer::span::Span;
+use melilang::Span;
 use melilang::lexer::{Lexer, TokenKind};
 
 // ==========================================================

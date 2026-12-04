@@ -1,4 +1,5 @@
-use melilang::lexer::{Cursor, Position};
+use melilang::lexer::Cursor;
+use melilang::Position;
 
 // ==========================================================
 // CURSOR TEST

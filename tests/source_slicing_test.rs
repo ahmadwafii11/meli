@@ -1,4 +1,8 @@
-use melilang::lexer::{Cursor, Position, Span};
+use melilang::lexer::Cursor;
+use melilang::{
+    Position,
+    Span,
+};
 
 // ==========================================================
 // SOURCE SLICING TEST
