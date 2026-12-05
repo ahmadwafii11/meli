@@ -1,5 +1,7 @@
 use std::fmt;
 
+use super::types::Type;
+
 use crate::span::Span;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -35,6 +37,65 @@ pub enum SemanticErrorKind {
         expected: usize,
         found: usize,
     },
+
+    // ---- type errors ----
+    TypeMismatch {
+        expected: Type,
+        found: Type,
+    },
+    UnknownType {
+        name: String,
+    },
+    // A generic type such as `Array[f32, 3]`.
+    UnsupportedType {
+        name: String,
+    },
+    UnsupportedFeature {
+        feature: &'static str,
+    },
+    InvalidOperandType {
+        operator: &'static str,
+        found: Type,
+    },
+    MismatchedOperands {
+        operator: &'static str,
+        left: Type,
+        right: Type,
+    },
+    ConditionNotBool {
+        found: Type,
+    },
+    NotIterable {
+        found: Type,
+    },
+    RangeBoundNotInteger {
+        found: Type,
+    },
+    ArgumentTypeMismatch {
+        function: String,
+        position: usize,
+        expected: Type,
+        found: Type,
+    },
+    ReturnTypeMismatch {
+        expected: Type,
+        found: Type,
+    },
+    ReturnValueInVoidFunction,
+    MissingReturnValue {
+        expected: Type,
+    },
+    // A call to a function that returns nothing was used as a value.
+    VoidValue,
+    // A function or module name was used where a value is needed.
+    NotAValue {
+        name: String,
+    },
+    ExpressionNotCallable {
+        found: Type,
+    },
+    IntegerLiteralOutOfRange,
+    FloatLiteralOutOfRange,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -86,6 +147,84 @@ impl fmt::Display for SemanticErrorKind {
                 f,
                 "function `{name}` takes {expected} argument(s) but {found} were given"
             ),
+            SemanticErrorKind::TypeMismatch { expected, found } => {
+                write!(f, "expected {expected}, found {found}")?;
+                no_implicit_conversion_note(f, *expected, *found)
+            }
+            SemanticErrorKind::UnknownType { name } => write!(f, "unknown type `{name}`"),
+            SemanticErrorKind::UnsupportedType { name } => {
+                write!(f, "generic type `{name}[...]` is not supported yet")
+            }
+            SemanticErrorKind::UnsupportedFeature { feature } => {
+                write!(f, "{feature} is not supported yet")
+            }
+            SemanticErrorKind::InvalidOperandType { operator, found } => {
+                write!(f, "operator `{operator}` cannot be applied to {found}")
+            }
+            SemanticErrorKind::MismatchedOperands {
+                operator,
+                left,
+                right,
+            } => {
+                write!(
+                    f,
+                    "operator `{operator}` cannot be applied to {left} and {right}"
+                )?;
+                no_implicit_conversion_note(f, *left, *right)
+            }
+            SemanticErrorKind::ConditionNotBool { found } => {
+                write!(f, "a condition must be bool, found {found}")
+            }
+            SemanticErrorKind::NotIterable { found } => {
+                write!(f, "cannot repeat over {found}; use a range such as `0..10`")
+            }
+            SemanticErrorKind::RangeBoundNotInteger { found } => {
+                write!(f, "range bounds must be i32, found {found}")
+            }
+            SemanticErrorKind::ArgumentTypeMismatch {
+                function,
+                position,
+                expected,
+                found,
+            } => {
+                write!(
+                    f,
+                    "argument {position} of `{function}` should be {expected}, found {found}"
+                )?;
+                no_implicit_conversion_note(f, *expected, *found)
+            }
+            SemanticErrorKind::ReturnTypeMismatch { expected, found } => {
+                write!(f, "function should return {expected}, found {found}")?;
+                no_implicit_conversion_note(f, *expected, *found)
+            }
+            SemanticErrorKind::ReturnValueInVoidFunction => write!(
+                f,
+                "this function has no `returns` type, so it cannot return a value"
+            ),
+            SemanticErrorKind::MissingReturnValue { expected } => {
+                write!(f, "`return` needs a value of type {expected}")
+            }
+            SemanticErrorKind::VoidValue => {
+                write!(
+                    f,
+                    "this call returns nothing, so it cannot be used as a value"
+                )
+            }
+            SemanticErrorKind::NotAValue { name } => {
+                write!(
+                    f,
+                    "`{name}` is not a value; a function or module cannot be used here"
+                )
+            }
+            SemanticErrorKind::ExpressionNotCallable { found } => {
+                write!(f, "cannot call {found}; only functions can be called")
+            }
+            SemanticErrorKind::IntegerLiteralOutOfRange => {
+                write!(f, "integer literal does not fit in i32")
+            }
+            SemanticErrorKind::FloatLiteralOutOfRange => {
+                write!(f, "float literal does not fit in f32")
+            }
         }
     }
 }
@@ -101,3 +240,12 @@ impl fmt::Display for SemanticError {
 }
 
 impl std::error::Error for SemanticError {}
+
+// i32 and f32 never convert to each other, so say so when they are confused.
+fn no_implicit_conversion_note(f: &mut fmt::Formatter<'_>, a: Type, b: Type) -> fmt::Result {
+    if matches!((a, b), (Type::I32, Type::F32) | (Type::F32, Type::I32)) {
+        write!(f, " (there is no implicit conversion between i32 and f32)")
+    } else {
+        Ok(())
+    }
+}
