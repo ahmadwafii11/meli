@@ -1,0 +1,296 @@
+use super::{ParseError, ParseErrorKind, Parser};
+use crate::ast::*;
+use crate::lexer::TokenKind;
+
+// Binding powers, from loosest to tightest.
+const OR: u8 = 1;
+const AND: u8 = 2;
+const COMPARISON: u8 = 3;
+const RANGE: u8 = 4;
+const ADDITIVE: u8 = 5;
+const MULTIPLICATIVE: u8 = 6;
+
+impl Parser {
+    pub(super) fn parse_expression(&mut self) -> Result<Expression, ParseError> {
+        self.parse_binary(OR)
+    }
+
+    fn parse_binary(&mut self, min: u8) -> Result<Expression, ParseError> {
+        let mut left = self.parse_unary()?;
+
+        loop {
+            let kind = self.peek_kind();
+
+            let Some(precedence) = binary_precedence(kind) else {
+                break;
+            };
+
+            if precedence < min {
+                break;
+            }
+
+            let start = left.span().start;
+
+            left = match kind {
+                TokenKind::Is => {
+                    self.advance();
+                    let operator = self.parse_comparison_operator()?;
+                    let right = self.parse_binary(RANGE)?;
+
+                    if self.check(TokenKind::Is) {
+                        return Err(self.error_here(ParseErrorKind::ChainedComparison));
+                    }
+
+                    self.make_binary(left, operator, right, start)
+                }
+                TokenKind::Range => {
+                    self.advance();
+                    let right = self.parse_binary(ADDITIVE)?;
+
+                    if self.check(TokenKind::Range) {
+                        return Err(self.error_here(ParseErrorKind::ChainedRange));
+                    }
+
+                    Expression::Range(RangeExpression {
+                        start: Box::new(left),
+                        end: Box::new(right),
+                        inclusive: false,
+                        span: self.span_from(start),
+                    })
+                }
+                _ => {
+                    self.advance();
+                    let right = self.parse_binary(precedence + 1)?;
+
+                    self.make_binary(left, arithmetic_operator(kind), right, start)
+                }
+            };
+        }
+
+        Ok(left)
+    }
+
+    fn make_binary(
+        &self,
+        left: Expression,
+        operator: BinaryOperator,
+        right: Expression,
+        start: crate::span::Position,
+    ) -> Expression {
+        Expression::Binary(BinaryExpression {
+            left: Box::new(left),
+            operator,
+            right: Box::new(right),
+            span: self.span_from(start),
+        })
+    }
+
+    // Parses the words after `is`: `equal to`, `not equal to`, `greater than`, `less than`, `at least`, `at most`.
+    fn parse_comparison_operator(&mut self) -> Result<BinaryOperator, ParseError> {
+        let operator = match self.peek_kind() {
+            TokenKind::Equal => {
+                self.advance();
+                self.expect_word(TokenKind::To, "`to`")?;
+                BinaryOperator::Equal
+            }
+            TokenKind::Not => {
+                self.advance();
+                self.expect_word(TokenKind::Equal, "`equal`")?;
+                self.expect_word(TokenKind::To, "`to`")?;
+                BinaryOperator::NotEqual
+            }
+            TokenKind::Greater => {
+                self.advance();
+                self.expect_word(TokenKind::Than, "`than`")?;
+                BinaryOperator::Greater
+            }
+            TokenKind::Less => {
+                self.advance();
+                self.expect_word(TokenKind::Than, "`than`")?;
+                BinaryOperator::Less
+            }
+            TokenKind::At => {
+                self.advance();
+
+                match self.peek_kind() {
+                    TokenKind::Least => {
+                        self.advance();
+                        BinaryOperator::GreaterEqual
+                    }
+                    TokenKind::Most => {
+                        self.advance();
+                        BinaryOperator::LessEqual
+                    }
+                    _ => {
+                        return Err(self.error_here(ParseErrorKind::InvalidOperatorSequence {
+                            expected: "`least` or `most`",
+                            found: self.found(),
+                        }))
+                    }
+                }
+            }
+            _ => {
+                return Err(self.error_here(ParseErrorKind::InvalidOperatorSequence {
+                    expected: "`equal to`, `not equal to`, `greater than`, `less than`, `at least` or `at most`",
+                    found: self.found(),
+                }))
+            }
+        };
+
+        Ok(operator)
+    }
+
+    fn expect_word(&mut self, kind: TokenKind, expected: &'static str) -> Result<(), ParseError> {
+        if self.eat(kind) {
+            Ok(())
+        } else {
+            Err(self.error_here(ParseErrorKind::InvalidOperatorSequence {
+                expected,
+                found: self.found(),
+            }))
+        }
+    }
+
+    fn parse_unary(&mut self) -> Result<Expression, ParseError> {
+        let operator = match self.peek_kind() {
+            TokenKind::Minus => UnaryOperator::Negate,
+            TokenKind::Not => UnaryOperator::Not,
+            _ => return self.parse_postfix(),
+        };
+
+        let start = self.start_position();
+
+        self.advance();
+
+        let operand = self.parse_unary()?;
+
+        Ok(Expression::Unary(UnaryExpression {
+            operator,
+            operand: Box::new(operand),
+            span: self.span_from(start),
+        }))
+    }
+
+    // Function calls: primary { "(" [ arguments ] ")" }
+    fn parse_postfix(&mut self) -> Result<Expression, ParseError> {
+        let mut expression = self.parse_primary()?;
+
+        while self.check(TokenKind::LeftParen) {
+            let start = expression.span().start;
+
+            self.advance();
+
+            let arguments = self.parse_expression_list(TokenKind::RightParen)?;
+
+            self.expect_closing(TokenKind::RightParen, ")")?;
+
+            expression = Expression::Call(FunctionCall {
+                callee: Box::new(expression),
+                arguments,
+                span: self.span_from(start),
+            });
+        }
+
+        Ok(expression)
+    }
+
+    // Comma-separated expressions up to (not including) `close`.
+    // A trailing comma is rejected because an expression must follow each comma.
+    fn parse_expression_list(&mut self, close: TokenKind) -> Result<Vec<Expression>, ParseError> {
+        let mut items = Vec::new();
+
+        if self.check(close) {
+            return Ok(items);
+        }
+
+        items.push(self.parse_expression()?);
+
+        while self.eat(TokenKind::Comma) {
+            items.push(self.parse_expression()?);
+        }
+
+        Ok(items)
+    }
+
+    fn parse_primary(&mut self) -> Result<Expression, ParseError> {
+        match self.peek_kind() {
+            TokenKind::IntegerLiteral
+            | TokenKind::FloatLiteral
+            | TokenKind::StringLiteral
+            | TokenKind::CharLiteral
+            | TokenKind::True
+            | TokenKind::False => {
+                let token = self.advance();
+
+                Ok(Expression::Literal(self.literal_from_token(&token)?))
+            }
+            TokenKind::Identifier => {
+                let token = self.advance();
+
+                Ok(Expression::Identifier(Identifier {
+                    name: token.lexeme,
+                    span: token.span,
+                }))
+            }
+            TokenKind::LeftParen => {
+                let start = self.start_position();
+
+                self.advance();
+
+                let inner = self.parse_expression()?;
+
+                self.expect_closing(TokenKind::RightParen, ")")?;
+
+                Ok(Expression::Grouping(GroupingExpression {
+                    expression: Box::new(inner),
+                    span: self.span_from(start),
+                }))
+            }
+            TokenKind::LeftBracket => {
+                let start = self.start_position();
+
+                self.advance();
+
+                let elements = self.parse_expression_list(TokenKind::RightBracket)?;
+
+                self.expect_closing(TokenKind::RightBracket, "]")?;
+
+                Ok(Expression::Array(ArrayExpression {
+                    elements,
+                    span: self.span_from(start),
+                }))
+            }
+            _ => Err(self.error_here(ParseErrorKind::MissingExpression {
+                found: self.found(),
+            })),
+        }
+    }
+}
+
+fn binary_precedence(kind: TokenKind) -> Option<u8> {
+    match kind {
+        TokenKind::Or => Some(OR),
+        TokenKind::And => Some(AND),
+        TokenKind::Is => Some(COMPARISON),
+        TokenKind::Range => Some(RANGE),
+        TokenKind::Plus | TokenKind::Minus => Some(ADDITIVE),
+        TokenKind::Star | TokenKind::Slash | TokenKind::Percent | TokenKind::MatrixMultiply => {
+            Some(MULTIPLICATIVE)
+        }
+        _ => None,
+    }
+}
+
+fn arithmetic_operator(kind: TokenKind) -> BinaryOperator {
+    match kind {
+        TokenKind::Or => BinaryOperator::Or,
+        TokenKind::And => BinaryOperator::And,
+        TokenKind::Plus => BinaryOperator::Add,
+        TokenKind::Minus => BinaryOperator::Subtract,
+        TokenKind::Star => BinaryOperator::Multiply,
+        TokenKind::Slash => BinaryOperator::Divide,
+        TokenKind::Percent => BinaryOperator::Modulo,
+        TokenKind::MatrixMultiply => BinaryOperator::MatrixMultiply,
+        _ => unreachable!("not a simple binary operator"),
+    }
+}

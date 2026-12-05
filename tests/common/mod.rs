@@ -1,0 +1,187 @@
+#![allow(dead_code)]
+
+use melilang::ast::*;
+use melilang::parser::{parse, ParseError, ParseErrorKind};
+
+// Prints an expression as an S-expression so tests can compare tree shape as text.
+pub fn expr(e: &Expression) -> String {
+    match e {
+        Expression::Literal(l) => match &l.value {
+            Literal::Integer(v) => v.to_string(),
+            Literal::Float(v) => format!("{v:?}"),
+            Literal::Boolean(v) => v.to_string(),
+            Literal::String(v) => format!("{v:?}"),
+            Literal::Char(v) => format!("{v:?}"),
+        },
+        Expression::Identifier(i) => i.name.clone(),
+        Expression::Unary(u) => {
+            let op = match u.operator {
+                UnaryOperator::Negate => "neg",
+                UnaryOperator::Not => "not",
+            };
+            format!("({op} {})", expr(&u.operand))
+        }
+        Expression::Binary(b) => {
+            let op = match b.operator {
+                BinaryOperator::Add => "+",
+                BinaryOperator::Subtract => "-",
+                BinaryOperator::Multiply => "*",
+                BinaryOperator::Divide => "/",
+                BinaryOperator::Modulo => "%",
+                BinaryOperator::MatrixMultiply => "@",
+                BinaryOperator::Equal => "eq",
+                BinaryOperator::NotEqual => "ne",
+                BinaryOperator::Greater => "gt",
+                BinaryOperator::Less => "lt",
+                BinaryOperator::GreaterEqual => "ge",
+                BinaryOperator::LessEqual => "le",
+                BinaryOperator::And => "and",
+                BinaryOperator::Or => "or",
+            };
+            format!("({op} {} {})", expr(&b.left), expr(&b.right))
+        }
+        Expression::Call(c) => {
+            let mut s = format!("(call {}", expr(&c.callee));
+            for a in &c.arguments {
+                s.push(' ');
+                s.push_str(&expr(a));
+            }
+            s.push(')');
+            s
+        }
+        Expression::Grouping(g) => format!("(group {})", expr(&g.expression)),
+        Expression::Range(r) => format!("(range {} {})", expr(&r.start), expr(&r.end)),
+        Expression::Array(a) => {
+            let mut s = String::from("(array");
+            for e in &a.elements {
+                s.push(' ');
+                s.push_str(&expr(e));
+            }
+            s.push(')');
+            s
+        }
+    }
+}
+
+pub fn ty(t: &TypeExpression) -> String {
+    match t {
+        TypeExpression::Named(n) => n.name.clone(),
+        TypeExpression::Generic(g) => {
+            let args: Vec<String> = g
+                .arguments
+                .iter()
+                .map(|a| match a {
+                    TypeArgument::Type(t) => ty(t),
+                    TypeArgument::Integer(n) => n.to_string(),
+                })
+                .collect();
+            format!("{}[{}]", g.name, args.join(", "))
+        }
+    }
+}
+
+fn block(b: &Block) -> String {
+    let mut s = String::from("(block");
+    for st in &b.statements {
+        s.push(' ');
+        s.push_str(&stmt(st));
+    }
+    s.push(')');
+    s
+}
+
+pub fn stmt(s: &Statement) -> String {
+    match s {
+        Statement::VariableDeclaration(v) => {
+            let kw = if v.mutable { "var" } else { "let" };
+            match &v.type_annotation {
+                Some(t) => format!("({kw} {}: {} {})", v.name.name, ty(t), expr(&v.value)),
+                None => format!("({kw} {} {})", v.name.name, expr(&v.value)),
+            }
+        }
+        Statement::ConstantDeclaration(c) => format!("(define {} {})", c.name.name, expr(&c.value)),
+        Statement::Assignment(a) => format!("(set {} {})", a.target.name, expr(&a.value)),
+        Statement::FunctionDefinition(f) => {
+            let params: Vec<String> = f
+                .parameters
+                .iter()
+                .map(|p| format!("{}: {}", p.name.name, ty(&p.type_annotation)))
+                .collect();
+            let ret = match &f.return_type {
+                Some(t) => format!(" -> {}", ty(t)),
+                None => String::new(),
+            };
+            format!(
+                "(function {} ({}){} {})",
+                f.name.name,
+                params.join(" "),
+                ret,
+                block(&f.body)
+            )
+        }
+        Statement::Conditional(c) => {
+            let mut out = String::from("(if");
+            for b in &c.branches {
+                out.push_str(&format!(
+                    " (when {} {})",
+                    expr(&b.condition),
+                    block(&b.body)
+                ));
+            }
+            if let Some(e) = &c.else_body {
+                out.push_str(&format!(" (otherwise {})", block(e)));
+            }
+            out.push(')');
+            out
+        }
+        Statement::ForLoop(f) => format!(
+            "(for {} {} {})",
+            f.variable.name,
+            expr(&f.iterable),
+            block(&f.body)
+        ),
+        Statement::WhileLoop(w) => format!("(while {} {})", expr(&w.condition), block(&w.body)),
+        Statement::Return(r) => match &r.value {
+            Some(v) => format!("(return {})", expr(v)),
+            None => "(return)".to_string(),
+        },
+        Statement::Show(s) => format!("(show {})", expr(&s.value)),
+        Statement::Import(i) => {
+            let path: Vec<&str> = i.path.iter().map(|p| p.name.as_str()).collect();
+            format!("(use {})", path.join("."))
+        }
+        Statement::Expression(e) => format!("(expr {})", expr(&e.expression)),
+    }
+}
+
+// Parses a source text and prints each top-level statement, separated by a space.
+pub fn tree(source: &str) -> String {
+    let program = parse(source).unwrap_or_else(|e| panic!("parse failed for {source:?}: {e}"));
+    program
+        .statements
+        .iter()
+        .map(stmt)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+// Parses one expression written as a statement and prints it.
+pub fn e(source: &str) -> String {
+    let program = parse(source).unwrap_or_else(|e| panic!("parse failed for {source:?}: {e}"));
+    assert_eq!(program.statements.len(), 1, "source: {source:?}");
+    match &program.statements[0] {
+        Statement::Expression(s) => expr(&s.expression),
+        other => panic!("not an expression statement: {other:?}"),
+    }
+}
+
+pub fn err(source: &str) -> ParseError {
+    match parse(source) {
+        Ok(p) => panic!("expected a parse error for {source:?}, got {p:?}"),
+        Err(e) => e,
+    }
+}
+
+pub fn err_kind(source: &str) -> ParseErrorKind {
+    err(source).kind
+}

@@ -1,0 +1,378 @@
+use super::{ParseError, ParseErrorKind, Parser};
+use crate::ast::*;
+use crate::lexer::TokenKind;
+
+impl Parser {
+    pub(super) fn parse_statement(&mut self) -> Result<Statement, ParseError> {
+        match self.peek_kind() {
+            TokenKind::Indent => Err(self.error_here(ParseErrorKind::UnexpectedIndent)),
+            TokenKind::Let | TokenKind::Var => self.parse_variable_declaration(),
+            TokenKind::Define => {
+                if self.peek_kind_at(1) == TokenKind::Function {
+                    self.parse_function_definition()
+                } else {
+                    self.parse_constant_declaration()
+                }
+            }
+            TokenKind::Set => self.parse_assignment(),
+            TokenKind::Show => self.parse_show(),
+            TokenKind::Use => self.parse_import(),
+            TokenKind::Return => self.parse_return(),
+            TokenKind::When => self.parse_conditional(),
+            TokenKind::Repeat => self.parse_loop(),
+            TokenKind::Otherwise => Err(self.error_here(
+                ParseErrorKind::InvalidConditionalStructure {
+                    reason: "`otherwise` without a preceding `when`",
+                },
+            )),
+            _ => self.parse_expression_statement(),
+        }
+    }
+
+    fn parse_identifier(&mut self, expected: &str) -> Result<Identifier, ParseError> {
+        let token = self.expect(TokenKind::Identifier, expected)?;
+
+        Ok(Identifier {
+            name: token.lexeme,
+            span: token.span,
+        })
+    }
+
+    // let name [ ":" type ] be expression
+    fn parse_variable_declaration(&mut self) -> Result<Statement, ParseError> {
+        let start = self.start_position();
+        let mutable = self.advance().kind == TokenKind::Var;
+        let name = self.parse_identifier("a variable name")?;
+
+        let type_annotation = if self.eat(TokenKind::Colon) {
+            Some(self.parse_type()?)
+        } else {
+            None
+        };
+
+        self.expect(TokenKind::Be, "`be`")?;
+
+        let value = self.parse_expression()?;
+        let span = self.span_from(start);
+
+        self.expect_newline()?;
+
+        Ok(Statement::VariableDeclaration(VariableDeclaration {
+            mutable,
+            name,
+            type_annotation,
+            value,
+            span,
+        }))
+    }
+
+    // define NAME as expression
+    fn parse_constant_declaration(&mut self) -> Result<Statement, ParseError> {
+        let start = self.start_position();
+
+        self.advance(); // define
+
+        let name = self.parse_identifier("a constant name")?;
+
+        self.expect(TokenKind::As, "`as`")?;
+
+        let value = self.parse_expression()?;
+        let span = self.span_from(start);
+
+        self.expect_newline()?;
+
+        Ok(Statement::ConstantDeclaration(ConstantDeclaration {
+            name,
+            value,
+            span,
+        }))
+    }
+
+    // set name to expression
+    fn parse_assignment(&mut self) -> Result<Statement, ParseError> {
+        let start = self.start_position();
+
+        self.advance(); // set
+
+        let target = self.parse_identifier("a variable name")?;
+
+        self.expect(TokenKind::To, "`to`")?;
+
+        let value = self.parse_expression()?;
+        let span = self.span_from(start);
+
+        self.expect_newline()?;
+
+        Ok(Statement::Assignment(Assignment {
+            target,
+            value,
+            span,
+        }))
+    }
+
+    fn parse_show(&mut self) -> Result<Statement, ParseError> {
+        let start = self.start_position();
+
+        self.advance(); // show
+
+        let value = self.parse_expression()?;
+        let span = self.span_from(start);
+
+        self.expect_newline()?;
+
+        Ok(Statement::Show(ShowStatement { value, span }))
+    }
+
+    // use name { "." name }
+    fn parse_import(&mut self) -> Result<Statement, ParseError> {
+        let start = self.start_position();
+
+        self.advance(); // use
+
+        let mut path = vec![self.parse_identifier("a module name")?];
+
+        while self.eat(TokenKind::Dot) {
+            path.push(self.parse_identifier("a module name")?);
+        }
+
+        let span = self.span_from(start);
+
+        self.expect_newline()?;
+
+        Ok(Statement::Import(ImportStatement { path, span }))
+    }
+
+    fn parse_return(&mut self) -> Result<Statement, ParseError> {
+        let start = self.start_position();
+
+        self.advance(); // return
+
+        let value = match self.peek_kind() {
+            TokenKind::Newline | TokenKind::Eof | TokenKind::Dedent => None,
+            _ => Some(self.parse_expression()?),
+        };
+
+        let span = self.span_from(start);
+
+        self.expect_newline()?;
+
+        Ok(Statement::Return(ReturnStatement { value, span }))
+    }
+
+    fn parse_expression_statement(&mut self) -> Result<Statement, ParseError> {
+        let expression = self.parse_expression()?;
+        let span = expression.span();
+
+        self.expect_newline()?;
+
+        Ok(Statement::Expression(ExpressionStatement {
+            expression,
+            span,
+        }))
+    }
+
+    // define function name "(" [ parameters ] ")" [ returns type ] block
+    fn parse_function_definition(&mut self) -> Result<Statement, ParseError> {
+        let start = self.start_position();
+
+        self.advance(); // define
+        self.advance(); // function
+
+        let name = self.parse_identifier("a function name")?;
+
+        if !self.eat(TokenKind::LeftParen) {
+            return Err(self.error_here(ParseErrorKind::InvalidFunctionDeclaration {
+                expected: "`(`",
+                found: self.found(),
+            }));
+        }
+
+        let mut parameters = Vec::new();
+
+        if !self.check(TokenKind::RightParen) {
+            parameters.push(self.parse_parameter()?);
+
+            while self.eat(TokenKind::Comma) {
+                parameters.push(self.parse_parameter()?);
+            }
+        }
+
+        self.expect_closing(TokenKind::RightParen, ")")?;
+
+        let return_type = if self.eat(TokenKind::Returns) {
+            Some(self.parse_type()?)
+        } else {
+            None
+        };
+
+        let body = self.parse_block()?;
+
+        Ok(Statement::FunctionDefinition(FunctionDefinition {
+            name,
+            parameters,
+            return_type,
+            body,
+            span: self.span_from(start),
+        }))
+    }
+
+    // name ":" type
+    fn parse_parameter(&mut self) -> Result<Parameter, ParseError> {
+        let start = self.start_position();
+        let name = self.parse_identifier("a parameter name")?;
+
+        if !self.eat(TokenKind::Colon) {
+            return Err(self.error_here(ParseErrorKind::InvalidFunctionDeclaration {
+                expected: "`:` and a type after the parameter name",
+                found: self.found(),
+            }));
+        }
+
+        let type_annotation = self.parse_type()?;
+
+        Ok(Parameter {
+            name,
+            type_annotation,
+            span: self.span_from(start),
+        })
+    }
+
+    // when cond block { otherwise when cond block } [ otherwise block ]
+    fn parse_conditional(&mut self) -> Result<Statement, ParseError> {
+        let start = self.start_position();
+        let mut branches = Vec::new();
+        let mut else_body = None;
+
+        self.advance(); // when
+        branches.push(self.parse_branch_rest(start)?);
+
+        while self.check(TokenKind::Otherwise) {
+            let branch_start = self.start_position();
+            let is_branch = self.peek_kind_at(1) == TokenKind::When;
+
+            if else_body.is_some() {
+                return Err(
+                    self.error_here(ParseErrorKind::InvalidConditionalStructure {
+                        reason: if is_branch {
+                            "`otherwise when` cannot follow `otherwise`"
+                        } else {
+                            "only one `otherwise` is allowed"
+                        },
+                    }),
+                );
+            }
+
+            self.advance(); // otherwise
+
+            if is_branch {
+                self.advance(); // when
+                branches.push(self.parse_branch_rest(branch_start)?);
+            } else {
+                else_body = Some(self.parse_block()?);
+            }
+        }
+
+        Ok(Statement::Conditional(Conditional {
+            branches,
+            else_body,
+            span: self.span_from(start),
+        }))
+    }
+
+    // The condition and block after `when` has been consumed.
+    fn parse_branch_rest(
+        &mut self,
+        start: crate::span::Position,
+    ) -> Result<ConditionalBranch, ParseError> {
+        let condition = self.parse_expression()?;
+        let body = self.parse_block()?;
+
+        Ok(ConditionalBranch {
+            condition,
+            body,
+            span: self.span_from(start),
+        })
+    }
+
+    // repeat for each name in expression block | repeat while expression block
+    fn parse_loop(&mut self) -> Result<Statement, ParseError> {
+        let start = self.start_position();
+
+        self.advance(); // repeat
+
+        match self.peek_kind() {
+            TokenKind::For => {
+                self.advance();
+                self.expect(TokenKind::Each, "`each`")?;
+
+                let variable = self.parse_identifier("a loop variable name")?;
+
+                self.expect(TokenKind::In, "`in`")?;
+
+                let iterable = self.parse_expression()?;
+                let body = self.parse_block()?;
+
+                Ok(Statement::ForLoop(ForLoop {
+                    variable,
+                    iterable,
+                    body,
+                    span: self.span_from(start),
+                }))
+            }
+            TokenKind::While => {
+                self.advance();
+
+                let condition = self.parse_expression()?;
+                let body = self.parse_block()?;
+
+                Ok(Statement::WhileLoop(WhileLoop {
+                    condition,
+                    body,
+                    span: self.span_from(start),
+                }))
+            }
+            _ => Err(self.unexpected("`for each` or `while`")),
+        }
+    }
+
+    // ":" Newline Indent statement { statement } Dedent
+    fn parse_block(&mut self) -> Result<Block, ParseError> {
+        self.expect_colon()?;
+
+        if !self.eat(TokenKind::Newline) {
+            return Err(self.error_here(ParseErrorKind::MissingBlock {
+                found: self.found(),
+            }));
+        }
+
+        if !self.eat(TokenKind::Indent) {
+            return Err(self.error_here(ParseErrorKind::MissingBlock {
+                found: self.found(),
+            }));
+        }
+
+        let mut statements = Vec::new();
+
+        loop {
+            self.skip_newlines();
+
+            match self.peek_kind() {
+                TokenKind::Dedent => {
+                    self.advance();
+                    break;
+                }
+                TokenKind::Eof => break,
+                _ => statements.push(self.parse_statement()?),
+            }
+        }
+
+        let span = match (statements.first(), statements.last()) {
+            (Some(first), Some(last)) => {
+                crate::span::Span::new(first.span().start, last.span().end)
+            }
+            _ => crate::span::Span::empty(self.last_end),
+        };
+
+        Ok(Block { statements, span })
+    }
+}
