@@ -8,7 +8,7 @@
 
 ## 1. Tujuan
 
-Semantic analysis memeriksa arti program setelah Parser selesai. Parser hanya memeriksa bentuk; tahap ini memeriksa nama, mutability, dan penempatan `return`. Pemeriksaan tipe dikerjakan di Tahap 5 dan dijelaskan pada bagian 7.
+Semantic analysis memeriksa arti program setelah Parser selesai. Parser hanya memeriksa bentuk; tahap ini memeriksa nama, mutability, dan penempatan `return`. Pemeriksaan tipe adalah Tahap 5 dan dijelaskan pada bagian 7.
 
 ```rust
 melilang::semantic::analyze(program: &Program) -> Result<(), Vec<SemanticError>>
@@ -67,25 +67,78 @@ Aturan:
 - `use ml` ketika `ml` sudah dideklarasikan sebagai hal lain adalah `AlreadyDeclared`.
 - Karena tidak ada fungsi bawaan selain statement `show`, memanggil fungsi yang tidak didefinisikan di program adalah `UndefinedName`.
 
-## 7. Keputusan untuk Type Checker (Tahap 5)
+## 7. Type Checker
 
-Keputusan berikut sudah ditetapkan dan akan diimplementasikan di Tahap 5:
+```rust
+melilang::semantic::check(program: &Program) -> Result<(), Vec<SemanticError>>        // nama, lalu tipe
+melilang::semantic::check_types(program: &Program) -> Result<(), Vec<SemanticError>>  // hanya tipe
+```
 
-1. Tipe awal: `i32`, `f32`, `bool`, `String`, dan `char`. Tipe generic (`Array`, `Tensor`, dan lainnya) ditolak dengan pesan yang jelas sampai sistem tipenya dirancang.
-2. Literal bilangan bulat bertipe `i32`; literal desimal bertipe `f32`.
-3. Tidak ada konversi implisit. `i32 + f32` adalah error.
-4. `i32 / i32` menghasilkan `i32` (pembagian bilangan bulat). Contoh `calculate_accuracy` pada spesifikasi sudah diubah memakai parameter `f32`.
-5. Operator perbandingan menghasilkan `bool`; kondisi `when` dan `repeat while` harus `bool`.
+`check` menjalankan `analyze` lebih dulu. Type checking baru berjalan bila tidak ada error nama, karena tipe dari nama yang tidak ada tidak bermakna. `check_types` dapat dipakai sendiri; nama yang tidak ditemukan dilewati tanpa error.
+
+### 7.1. Tipe
+
+`i32`, `f32`, `bool`, `String`, dan `char`. Dua tipe internal: `Unit` (hasil fungsi tanpa `returns`, bukan nilai) dan `Range` (nilai `0..10`). Tipe `Error` dipakai setelah sebuah kesalahan dan cocok dengan tipe apa pun, sehingga satu kesalahan hanya dilaporkan sekali.
+
+Nama tipe peka huruf besar-kecil. Nama lain adalah `UnknownType`. Tipe generic (`Array[...]`, `Tensor[...]`, dan lainnya) adalah `UnsupportedType` sampai sistem tipenya dirancang.
+
+### 7.2. Literal dan inferensi
+
+- Literal bilangan bulat bertipe `i32`; di luar jangkauan `i32` adalah `IntegerLiteralOutOfRange`. `-2147483648` diterima sebagai kasus khusus.
+- Literal desimal bertipe `f32`; di luar jangkauan `f32` adalah `FloatLiteralOutOfRange`.
+- Deklarasi tanpa anotasi mengambil tipe nilainya. Dengan anotasi, tipe nilai harus sama persis (`TypeMismatch`).
+- Parameter fungsi dan variabel `repeat for each` (selalu `i32`) memiliki tipe yang dapat diketahui; konstanta `define` mengambil tipe nilainya.
+
+### 7.3. Operator
+
+| Operator | Aturan | Hasil |
+|---|---|---|
+| `+ - * / %` | kedua sisi `i32` atau kedua sisi `f32` | tipe operand |
+| `-` (unary) | `i32` atau `f32` | tipe operand |
+| `not` | `bool` | `bool` |
+| `and`, `or` | kedua sisi `bool` | `bool` |
+| `is equal to`, `is not equal to` | kedua sisi bertipe sama: `i32`, `f32`, `bool`, `String`, `char` | `bool` |
+| `is greater than`, `is less than`, `is at least`, `is at most` | kedua sisi bertipe sama: `i32`, `f32`, `char` | `bool` |
+| `..` | kedua sisi `i32` | `Range` |
+| `@` | belum didukung (`UnsupportedFeature`) | - |
+
+Tidak ada konversi implisit: `1 + 1.0` adalah error. `i32 / i32` menghasilkan `i32`. `String + String` belum didukung; penggabungan string menunggu keputusan desain.
+
+Perbandingan dan operator logika selalu menghasilkan `bool` walau operandnya salah, sehingga kesalahan tidak menjalar ke kondisi `when`.
+
+### 7.4. Pernyataan
+
+- Kondisi `when`, `otherwise when`, dan `repeat while` harus `bool` (`ConditionNotBool`).
+- `repeat for each x in e`: `e` harus `Range` (`NotIterable`), dan `x` bertipe `i32`.
+- `set x to v`: tipe `v` harus sama dengan tipe `x`.
+- `show` menerima nilai bertipe apa pun, kecuali panggilan yang tidak mengembalikan apa-apa.
+
+### 7.5. Fungsi
+
+- Tipe parameter wajib. Fungsi tanpa `returns` mengembalikan `Unit`: `return` tanpa nilai boleh, `return nilai` adalah `ReturnValueInVoidFunction`. Dengan `returns T`, `return` harus membawa nilai bertipe `T` (`MissingReturnValue`, `ReturnTypeMismatch`).
+- Spesifikasi lama menyebut tipe kembalian dapat disimpulkan bila `returns` dihilangkan. Itu belum dilakukan: untuk v0.1.0, tanpa `returns` berarti tidak mengembalikan nilai.
+- Argumen diperiksa terhadap tipe parameter (`ArgumentTypeMismatch`, posisi dihitung dari 1). Jumlah argumen diperiksa oleh name resolution.
+- Panggilan yang hasilnya `Unit` hanya boleh berdiri sebagai statement; di tempat lain adalah `VoidValue`.
+- Nama fungsi atau modul yang dipakai sebagai nilai (`let g be f`) adalah `NotAValue`.
+- Memanggil sesuatu yang bukan fungsi, termasuk hasil panggilan (`f(1)(2)`), adalah `ExpressionNotCallable`.
+
+### 7.6. Belum didukung
+
+Array dan tensor (nilai `[1, 2]` adalah `UnsupportedFeature`, tipe generic adalah `UnsupportedType`), perkalian matriks `@`, penggabungan string, serta konversi tipe eksplisit. Semuanya menunggu rancangan sistem tipe ML.
 
 ## 8. Di luar cakupan
 
 - Nilai konstanta tidak diperiksa apakah merupakan ekspresi konstan (`define A as x` dengan `x` variabel masih diterima).
-- Fungsi sebagai nilai (`let g be f`) belum ditolak di tahap ini; keputusannya ada di type checker.
 - Pemeriksaan bahwa semua jalur fungsi mengembalikan nilai belum ada.
 - Peringatan (variabel tidak dipakai, kode tak terjangkau) belum ada.
+- Hasil analisis (tipe tiap ekspresi) belum disimpan di AST; checker hanya melaporkan error.
 
 ## 9. Error
 
-`SemanticError { kind, span }`, dengan `SemanticErrorKind`: `UndefinedName`, `AlreadyDeclared`, `AssignToImmutable`, `AssignToConstant`, `AssignToNonVariable`, `ReturnOutsideFunction`, `OuterVariableInFunction`, `NotCallable`, `WrongArgumentCount`.
+`SemanticError { kind, span }`, dengan `SemanticErrorKind`.
 
-Pesan berformat `<pesan> at line L, column C`.
+Name resolution: `UndefinedName`, `AlreadyDeclared`, `AssignToImmutable`, `AssignToConstant`, `AssignToNonVariable`, `ReturnOutsideFunction`, `OuterVariableInFunction`, `NotCallable`, `WrongArgumentCount`.
+
+Tipe: `TypeMismatch`, `UnknownType`, `UnsupportedType`, `UnsupportedFeature`, `InvalidOperandType`, `MismatchedOperands`, `ConditionNotBool`, `NotIterable`, `RangeBoundNotInteger`, `ArgumentTypeMismatch`, `ReturnTypeMismatch`, `ReturnValueInVoidFunction`, `MissingReturnValue`, `VoidValue`, `NotAValue`, `ExpressionNotCallable`, `IntegerLiteralOutOfRange`, `FloatLiteralOutOfRange`.
+
+Pesan berformat `<pesan> at line L, column C`. Bila `i32` dan `f32` tertukar, pesan menambahkan catatan bahwa tidak ada konversi implisit.
