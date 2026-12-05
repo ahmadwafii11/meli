@@ -507,7 +507,7 @@ Aturan structural tokens:
 Untuk menjaga aturan newline wajib tetap sederhana, deklarasi fungsi dengan parameter lebih dari satu baris belum menjadi format kanonis. Gunakan deklarasi dalam satu logical line:
 
 ```meli
-define function calculate_accuracy(correct: i32, total: i32) returns f32:
+define function calculate_accuracy(correct: f32, total: f32) returns f32:
     return correct / total
 ```
 

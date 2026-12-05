@@ -272,7 +272,7 @@ Digunakan untuk mendefinisikan fungsi.
 Contoh:
 
 ```meli
-define function calculate_accuracy(correct: i32, total: i32) returns f32:
+define function calculate_accuracy(correct: f32, total: f32) returns f32:
     return correct / total
 ```
 
@@ -610,7 +610,7 @@ Digunakan untuk memanggil fungsi.
 Contoh:
 
 ```meli
-calculate_accuracy(90, 100)
+calculate_accuracy(90.0, 100.0)
 ```
 
 Struktur:
