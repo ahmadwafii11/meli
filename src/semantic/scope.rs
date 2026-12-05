@@ -16,21 +16,23 @@ pub struct Symbol {
     pub span: Span, // Where the name was declared.
 }
 
-struct Scope {
-    symbols: HashMap<String, Symbol>,
+struct Scope<S> {
+    symbols: HashMap<String, S>,
     function_boundary: bool, // True for the scope of a function body. Variables outside it are not visible.
 }
 
-pub struct Lookup {
-    pub symbol: Symbol,
+pub struct Lookup<S> {
+    pub symbol: S,
     pub crossed_function: bool, // The search left a function body to find the symbol.
 }
 
-pub struct ScopeStack {
-    scopes: Vec<Scope>,
+// A stack of scopes holding symbols of type `S`. 
+// The name resolver stores `Symbol`; the type checker stores its own entries.
+pub struct ScopeStack<S> {
+    scopes: Vec<Scope<S>>,
 }
 
-impl ScopeStack {
+impl<S: Clone> ScopeStack<S> {
     pub fn new() -> Self {
         Self { scopes: Vec::new() }
     }
@@ -48,11 +50,11 @@ impl ScopeStack {
 
     // Declares a name in the innermost scope.
     // Returns the earlier declaration when the name is already taken there.
-    pub fn declare(&mut self, name: &str, symbol: Symbol) -> Result<(), Symbol> {
+    pub fn declare(&mut self, name: &str, symbol: S) -> Result<(), S> {
         let scope = self.scopes.last_mut().expect("no active scope");
 
         if let Some(previous) = scope.symbols.get(name) {
-            return Err(*previous);
+            return Err(previous.clone());
         }
 
         scope.symbols.insert(name.to_string(), symbol);
@@ -60,18 +62,18 @@ impl ScopeStack {
         Ok(())
     }
 
-    pub fn get_in_current(&self, name: &str) -> Option<Symbol> {
-        self.scopes.last()?.symbols.get(name).copied()
+    pub fn get_in_current(&self, name: &str) -> Option<S> {
+        self.scopes.last()?.symbols.get(name).cloned()
     }
 
     // Searches from the innermost scope outwards.
-    pub fn lookup(&self, name: &str) -> Option<Lookup> {
+    pub fn lookup(&self, name: &str) -> Option<Lookup<S>> {
         let mut crossed_function = false;
 
         for scope in self.scopes.iter().rev() {
             if let Some(symbol) = scope.symbols.get(name) {
                 return Some(Lookup {
-                    symbol: *symbol,
+                    symbol: symbol.clone(),
                     crossed_function,
                 });
             }
@@ -85,7 +87,7 @@ impl ScopeStack {
     }
 }
 
-impl Default for ScopeStack {
+impl<S: Clone> Default for ScopeStack<S> {
     fn default() -> Self {
         Self::new()
     }

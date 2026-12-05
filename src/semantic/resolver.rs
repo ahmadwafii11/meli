@@ -1,5 +1,6 @@
 use super::error::{SemanticError, SemanticErrorKind};
 use super::scope::{ScopeStack, Symbol, SymbolKind};
+
 use crate::ast::*;
 use crate::span::Span;
 
@@ -28,7 +29,7 @@ pub fn analyze(program: &Program) -> Result<(), Vec<SemanticError>> {
 }
 
 struct Resolver {
-    scopes: ScopeStack,
+    scopes: ScopeStack<Symbol>,
     errors: Vec<SemanticError>,
     function_depth: usize,
 }
