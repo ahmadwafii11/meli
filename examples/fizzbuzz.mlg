@@ -1,0 +1,9 @@
+repeat for each n in 1..16:
+    when n % 15 is equal to 0:
+        show "FizzBuzz"
+    otherwise when n % 3 is equal to 0:
+        show "Fizz"
+    otherwise when n % 5 is equal to 0:
+        show "Buzz"
+    otherwise:
+        show n

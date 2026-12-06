@@ -1,0 +1,18 @@
+# Gradient descent on loss(w) = (w - 3)^2, starting from w = 0
+define EPOCHS as 20
+define LEARNING_RATE as 0.1
+
+define function loss(w: f32) returns f32:
+    return (w - 3.0) * (w - 3.0)
+
+define function gradient(w: f32) returns f32:
+    return 2.0 * (w - 3.0)
+
+var weight: f32 be 0.0
+
+repeat for each epoch in 1..EPOCHS + 1:
+    set weight to weight - LEARNING_RATE * gradient(weight)
+    when epoch % 5 is equal to 0:
+        show epoch
+        show weight
+        show loss(weight)

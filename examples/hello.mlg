@@ -1,0 +1,9 @@
+# The first MeliLang program
+show "Hello, MeliLang is here!"
+show "Hello World!"
+
+let name be "Ahmad Wafi Fathurrahman"
+show name
+
+let city be "San Andreas"
+show city

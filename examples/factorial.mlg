@@ -1,0 +1,8 @@
+# Factorials with a recursive function
+define function factorial(n: i32) returns i32:
+    when n is at most 1:
+        return 1
+    return n * factorial(n -1)
+
+repeat for each i in 1..8:
+    show factorial(i)
