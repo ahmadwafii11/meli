@@ -88,13 +88,19 @@ impl Parser {
         }))
     }
 
-    // set name to expression
+    // set name { "[" expression "]" } to expression
     fn parse_assignment(&mut self) -> Result<Statement, ParseError> {
         let start = self.start_position();
 
         self.advance(); // set
 
         let target = self.parse_identifier("a variable name")?;
+        let mut indices = Vec::new();
+
+        while self.eat(TokenKind::LeftBracket) {
+            indices.push(self.parse_expression()?);
+            self.expect_closing(TokenKind::RightBracket, "]")?;
+        }
 
         self.expect(TokenKind::To, "`to`")?;
 
@@ -105,6 +111,7 @@ impl Parser {
 
         Ok(Statement::Assignment(Assignment {
             target,
+            indices,
             value,
             span,
         }))

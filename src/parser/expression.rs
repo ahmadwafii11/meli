@@ -171,24 +171,42 @@ impl Parser {
         }))
     }
 
-    // Function calls: primary { "(" [ arguments ] ")" }
+    // Function calls and indexing: primary { "(" [ arguments ] ")" | "[" expression "]" }
     fn parse_postfix(&mut self) -> Result<Expression, ParseError> {
         let mut expression = self.parse_primary()?;
 
-        while self.check(TokenKind::LeftParen) {
+        loop {
             let start = expression.span().start;
 
-            self.advance();
+            match self.peek_kind() {
+                TokenKind::LeftParen => {
+                    self.advance();
 
-            let arguments = self.parse_expression_list(TokenKind::RightParen)?;
+                    let arguments = self.parse_expression_list(TokenKind::RightParen)?;
 
-            self.expect_closing(TokenKind::RightParen, ")")?;
+                    self.expect_closing(TokenKind::RightParen, ")")?;
 
-            expression = Expression::Call(FunctionCall {
-                callee: Box::new(expression),
-                arguments,
-                span: self.span_from(start),
-            });
+                    expression = Expression::Call(FunctionCall {
+                        callee: Box::new(expression),
+                        arguments,
+                        span: self.span_from(start),
+                    });
+                }
+                TokenKind::LeftBracket => {
+                    self.advance();
+
+                    let index = self.parse_expression()?;
+
+                    self.expect_closing(TokenKind::RightBracket, "]")?;
+
+                    expression = Expression::Index(IndexExpression {
+                        target: Box::new(expression),
+                        index: Box::new(index),
+                        span: self.span_from(start),
+                    });
+                }
+                _ => break,
+            }
         }
 
         Ok(expression)
