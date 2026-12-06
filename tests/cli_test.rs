@@ -277,6 +277,7 @@ fn test_examples_pass_check_and_run() {
         "fizzbuzz.mlg",
         "training.mlg",
         "arrays.mlg",
+        "tensors.mlg",
     ] {
         let path = example(name);
 

@@ -111,6 +111,9 @@ impl Checker {
             TypeExpression::Generic(generic) if generic.name == "Array" => {
                 self.resolve_array_type(generic)
             }
+            TypeExpression::Generic(generic) if generic.name == "Tensor" => {
+                self.resolve_tensor_type(generic)
+            }
             TypeExpression::Generic(generic) => {
                 self.error(
                     SemanticErrorKind::UnsupportedType {
@@ -149,6 +152,54 @@ impl Checker {
         Type::Array(Box::new(element), *length)
     }
 
+    // `Tensor[f32, d1, d2, ...]`: f32 elements and at least one dimension.
+    fn resolve_tensor_type(&mut self, generic: &GenericType) -> Type {
+        let invalid = |this: &mut Self| {
+            this.error(
+                SemanticErrorKind::InvalidTypeArguments {
+                    name: generic.name.clone(),
+                    expected: "`f32` and at least one dimension, as in `Tensor[f32, 2, 3]`",
+                },
+                generic.span,
+            );
+
+            Type::Error
+        };
+
+        let Some((TypeArgument::Type(element), dimensions)) = generic.arguments.split_first()
+        else {
+            return invalid(self);
+        };
+
+        let mut shape = Vec::new();
+
+        for dimension in dimensions {
+            let TypeArgument::Integer(value) = dimension else {
+                return invalid(self);
+            };
+
+            shape.push(*value);
+        }
+
+        if shape.is_empty() {
+            return invalid(self);
+        }
+
+        let element = self.resolve_type(element);
+
+        if !element.is_error() && element != Type::F32 {
+            return invalid(self);
+        }
+
+        if shape.iter().any(|d| *d == 0 || *d > i32::MAX as usize) {
+            self.error(SemanticErrorKind::InvalidTensorDimension, generic.span);
+
+            return Type::Error;
+        }
+
+        Type::Tensor(shape)
+    }
+
     // ---- statements ----
 
     fn check_statements(&mut self, statements: &[Statement]) {
@@ -177,17 +228,16 @@ impl Checker {
     fn check_statement(&mut self, statement: &Statement) {
         match statement {
             Statement::VariableDeclaration(node) => {
-                let found = self.value_type(&node.value);
-
                 let declared = match &node.type_annotation {
                     Some(type_expression) => {
                         let expected = self.resolve_type(type_expression);
+                        let found = self.check_against(&node.value, &expected);
 
                         self.expect(&expected, &found, node.value.span());
 
                         expected
                     }
-                    None => found,
+                    None => self.value_type(&node.value),
                 };
 
                 self.declare(&node.name.name, Entry::Value(declared));
@@ -215,6 +265,7 @@ impl Checker {
                 let variable = match iterable {
                     Type::Range => Type::I32,
                     Type::Array(element, _) => *element,
+                    Type::Tensor(shape) => tensor_row(&shape),
                     Type::Error => Type::Error,
                     other => {
                         self.error(
@@ -253,19 +304,25 @@ impl Checker {
 
     // `set x to v` and `set xs[i][j] to v`
     fn check_assignment(&mut self, node: &Assignment) {
-        let value = self.value_type(&node.value);
-
-        let Some(lookup) = self.scopes.lookup(&node.target.name) else {
-            return;
+        let slot = match self.scopes.lookup(&node.target.name) {
+            Some(lookup) => match lookup.symbol {
+                Entry::Value(slot) => Some(slot),
+                _ => None,
+            },
+            None => None,
         };
 
-        let Entry::Value(mut slot) = lookup.symbol else {
+        let Some(mut slot) = slot else {
+            self.value_type(&node.value);
+
             return;
         };
 
         for index in &node.indices {
             slot = self.index_step(slot, index, node.target.span);
         }
+
+        let value = self.check_against(&node.value, &slot);
 
         self.expect(&slot, &value, node.value.span());
     }
@@ -308,7 +365,7 @@ impl Checker {
                 self.error(SemanticErrorKind::ReturnValueInVoidFunction, value.span());
             }
             (Some(value), expected) => {
-                let found = self.value_type(value);
+                let found = self.check_against(value, &expected);
 
                 if !expected.matches(&found) {
                     self.error(
@@ -342,6 +399,46 @@ impl Checker {
             Type::Error
         } else {
             found
+        }
+    }
+
+    // Checks an expression that must have the type `expected`. 
+    // The only difference from `value_type` is that a nested literal such as `[[1.0, 2.0], [3.0, 4.0]]` can become a tensor when a tensor is expected.
+    fn check_against(&mut self, expression: &Expression, expected: &Type) -> Type {
+        if let (Type::Tensor(shape), Expression::Array(node)) = (expected, expression) {
+            self.check_tensor_elements(node, shape);
+
+            return expected.clone();
+        }
+
+        self.value_type(expression)
+    }
+
+    // Checks that a literal fits one level of a tensor shape, then goes deeper.
+    fn check_tensor_elements(&mut self, node: &ArrayExpression, shape: &[usize]) {
+        if node.elements.len() != shape[0] {
+            self.error(
+                SemanticErrorKind::TensorLiteralLength {
+                    expected: shape[0],
+                    found: node.elements.len(),
+                },
+                node.span,
+            );
+        }
+
+        for element in &node.elements {
+            if shape.len() == 1 {
+                let found = self.value_type(element);
+
+                self.expect(&Type::F32, &found, element.span());
+            } else if let Expression::Array(inner) = element {
+                self.check_tensor_elements(inner, &shape[1..]);
+            } else {
+                // Not a literal, but a value that may already be a tensor row.
+                let found = self.value_type(element);
+
+                self.expect(&Type::Tensor(shape[1..].to_vec()), &found, element.span());
+            }
         }
     }
 
@@ -452,6 +549,21 @@ impl Checker {
 
                 *element
             }
+            Type::Tensor(shape) => {
+                if let Some(value) = constant_index(index) {
+                    if value < 0 || value >= shape[0] as i64 {
+                        self.error(
+                            SemanticErrorKind::ConstantIndexOutOfBounds {
+                                index: value,
+                                length: shape[0],
+                            },
+                            index.span(),
+                        );
+                    }
+                }
+
+                tensor_row(&shape)
+            }
             Type::Error => Type::Error,
             other => {
                 self.error(
@@ -503,7 +615,10 @@ impl Checker {
         let is_not = node.operator == UnaryOperator::Not;
 
         let (operator, allowed) = match node.operator {
-            UnaryOperator::Negate => ("-", operand.is_numeric()),
+            UnaryOperator::Negate => (
+                "-",
+                operand.is_numeric() || matches!(operand, Type::Tensor(_)),
+            ),
             UnaryOperator::Not => ("not", operand == Type::Bool),
         };
 
@@ -550,23 +665,57 @@ impl Checker {
                 }
 
                 if left == right && left.is_numeric() {
-                    left
-                } else {
-                    self.operand_error(operator, left, right, node.span);
-                    Type::Error
-                }
-            }
-            MatrixMultiply => {
-                if !has_error {
-                    self.error(
-                        SemanticErrorKind::UnsupportedFeature {
-                            feature: "matrix multiplication `@` (it needs tensor types)",
-                        },
-                        node.span,
-                    );
+                    return left;
                 }
 
+                // Tensors: elementwise with a tensor of the same shape, or with an f32.
+                if node.operator != Modulo {
+                    match (&left, &right) {
+                        (Type::Tensor(a), Type::Tensor(b)) if a != b => {
+                            self.error(
+                                SemanticErrorKind::TensorShapeMismatch {
+                                    operator,
+                                    left,
+                                    right,
+                                },
+                                node.span,
+                            );
+
+                            return Type::Error;
+                        }
+                        (Type::Tensor(_), Type::Tensor(_)) => return left,
+                        (Type::Tensor(_), Type::F32) => return left,
+                        (Type::F32, Type::Tensor(_)) => return right,
+                        _ => {}
+                    }
+                }
+
+                self.operand_error(operator, left, right, node.span);
                 Type::Error
+            }
+            MatrixMultiply => {
+                if has_error {
+                    return Type::Error;
+                }
+
+                match (&left, &right) {
+                    (Type::Tensor(a), Type::Tensor(b))
+                        if a.len() == 2 && b.len() == 2 && a[1] == b[0] =>
+                    {
+                        Type::Tensor(vec![a[0], b[1]])
+                    }
+                    (Type::Tensor(_), Type::Tensor(_)) => {
+                        self.error(
+                            SemanticErrorKind::MatrixMultiplyShape { left, right },
+                            node.span,
+                        );
+                        Type::Error
+                    }
+                    _ => {
+                        self.operand_error(operator, left, right, node.span);
+                        Type::Error
+                    }
+                }
             }
             Equal | NotEqual => {
                 if !has_error && !(left.matches(&right) && left.is_comparable()) {
@@ -645,10 +794,17 @@ impl Checker {
             }
         };
 
+        let params_known = callee.as_ref().map(|(_, params, _)| params.clone());
         let arguments: Vec<Type> = call
             .arguments
             .iter()
-            .map(|argument| self.value_type(argument))
+            .enumerate()
+            .map(
+                |(index, argument)| match params_known.as_ref().and_then(|p| p.get(index)) {
+                    Some(expected) => self.check_against(argument, expected),
+                    None => self.value_type(argument),
+                },
+            )
             .collect();
 
         let Some((name, params, ret)) = callee else {
@@ -683,12 +839,22 @@ impl Checker {
         for argument in &call.arguments {
             let found = self.value_type(argument);
 
-            if !matches!(found, Type::Array(..) | Type::Error) {
+            if !matches!(found, Type::Array(..) | Type::Tensor(_) | Type::Error) {
                 self.error(SemanticErrorKind::ExpectedArray { found }, argument.span());
             }
         }
 
         Type::I32
+    }
+}
+
+// What `t[i]` gives for a tensor of this shape: an f32 for a vector, otherwise
+// a tensor with the first dimension removed.
+fn tensor_row(shape: &[usize]) -> Type {
+    if shape.len() == 1 {
+        Type::F32
+    } else {
+        Type::Tensor(shape[1..].to_vec())
     }
 }
 

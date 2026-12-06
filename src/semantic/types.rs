@@ -1,4 +1,4 @@
-use std::fmt;
+use std::fmt::{self};
 
 // The types known to the type checker.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -9,6 +9,7 @@ pub enum Type {
     String,
     Char,
     Array(Box<Type>, usize), // `Array[T, N]`: exactly N values of type T. The length is part of the type.
+    Tensor(Vec<usize>), // `Tensor[f32, d1, d2, ...]`: f32 values in a rectangular shape. The shape is part of the type, so shape errors ar found before the program runs.
     Unit, // The result of a function without `returns`. It is not a value.
     Range, // The value of a range such as `0..10`.
     Error, // A type that could not be determined because of an earlier error. It matches everything so one mistake is reported only once.
@@ -29,6 +30,7 @@ impl Type {
         match (self, other) {
             (Type::Error, _) | (_, Type::Error) => true,
             (Type::Array(a, n), Type::Array(b, m)) => n == m && a.matches(b),
+            (Type::Tensor(a), Type::Tensor(b)) => a == b,
             (a, b) => a == b,
         }
     }
@@ -38,6 +40,7 @@ impl Type {
         match self {
             Type::I32 | Type::F32 | Type::Bool | Type::String | Type::Char | Type::Error => true,
             Type::Array(element, _) => element.is_comparable(),
+            Type::Tensor(_) => true,
             Type::Unit | Type::Range => false,
         }
     }
@@ -52,6 +55,15 @@ impl fmt::Display for Type {
             Type::String => write!(f, "String"),
             Type::Char => write!(f, "char"),
             Type::Array(element, length) => write!(f, "Array[{element}, {length}]"),
+            Type::Tensor(shape) => {
+                write!(f, "Tensor[f32")?;
+
+                for dimension in shape {
+                    write!(f, ", {dimension}")?;
+                }
+
+                write!(f, "]")
+            }
             Type::Unit => write!(f, "nothing"),
             Type::Range => write!(f, "a range"),
             Type::Error => write!(f, "an unknown type"),

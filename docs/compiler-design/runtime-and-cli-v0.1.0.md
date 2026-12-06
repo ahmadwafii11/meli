@@ -59,6 +59,7 @@ error: expected f32, found i32 (there is no implicit conversion between i32 and 
 | `Bool` | `bool` |
 | `String` | `String` |
 | `Char` | `char` |
+| `Array(Rc<Vec<Value>>)` | `Array[T, N]` |
 | `Range { start, end }` | hasil `a..b` |
 | `Unit` | hasil fungsi tanpa `returns` |
 
@@ -70,6 +71,7 @@ error: expected f32, found i32 (there is no implicit conversion between i32 and 
 | `f32` | selalu dengan titik desimal: `1.0`, `0.001`, `0.33333334`, `10000000000.0`; nilai khusus `inf`, `-inf`, `NaN`, `-0.0` |
 | `bool` | `true`, `false` |
 | `String`, `char` | apa adanya, tanpa tanda kutip; escape sudah diterjemahkan (`\n` menjadi baris baru) |
+| array | `[1, 2, 3]`; elemen `String` dan `char` diberi tanda kutip di dalam array: `["a", "b"]`, `['x']`; array bersarang `[[1, 2], [3, 4]]` |
 | range | `0..3` |
 
 Setiap `show` diakhiri satu baris baru.
@@ -111,13 +113,27 @@ Operan dan argumen fungsi dievaluasi dari kiri ke kanan. Nilai sebuah deklarasi 
 ### 5.7. Keterbatasan yang diketahui
 
 - **Konstanta atau fungsi dipakai sebelum didefinisikan saat berjalan.** Fungsi dapat dipanggil sebelum definisinya, tetapi konstanta `define` baru ada setelah barisnya berjalan. Memanggil fungsi yang memakai konstanta sebelum baris `define` konstanta itu dieksekusi menghasilkan `UninitializedName`. Name resolution tidak mendeteksinya karena memeriksa teks, bukan urutan eksekusi.
-- Array, tensor, dan `@` ditolak oleh type checker, sehingga tidak pernah sampai ke interpreter.
-- Belum ada input (membaca dari pengguna), operasi file, atau fungsi bawaan selain `show`.
+- Belum ada input (membaca dari pengguna) atau operasi file. Satu-satunya fungsi bawaan adalah `length`.
+
+### 5.8. Array
+
+- **Semantik nilai.** `let b be a` dan pengiriman argumen menyalin array secara logis. Secara internal memakai `Rc` dengan copy-on-write (`Rc::make_mut`), sehingga membaca tidak menyalin dan `set b[0] to 1` tidak mengubah `a`.
+- **Batas indeks.** `xs[i]` dan `set xs[i] to v` memeriksa `0 <= i < panjang`; di luar itu adalah `IndexOutOfBounds` (exit code 2). Indeks dievaluasi sebelum nilai pada `set`.
+- **Iterasi.** `repeat for each x in xs` memegang array saat loop mulai, sehingga mengubah `xs` di dalam badan loop tidak memengaruhi iterasi (snapshot). Loop atas range tetap lazy dan tidak pernah membentuk daftar, sehingga `0..2000000000` tidak menghabiskan memori.
+- **Kesamaan.** `==` dan `!=` membandingkan elemen demi elemen.
+- **`length(xs)`** menghasilkan `i32`.
+
+### 5.9. Tensor
+
+- Di runtime tensor adalah `Value::Array` bersarang yang berisi `F32`; shape sudah dijamin oleh type checker. Karena itu semantik nilai, indeks, `set t[i][j]`, `length`, iterasi, `==`/`!=`, dan format `show` sama dengan array: `[[1.0, 2.0], [3.0, 4.0]]`.
+- `+ - * /` berjalan elementwise secara rekursif dengan aturan IEEE f32 (pembagian dengan nol menghasilkan `inf`/`NaN`, bukan error). Tensor dengan skalar memakai skalar itu untuk setiap elemen, dan urutan operand dipertahankan (`1.0 / v`). Unary `-` membalik setiap elemen.
+- `@` menghitung `out[i][j] = sum_p a[i][p] * b[p][j]`; penjumlahan dilakukan berurutan menurut `p` mulai dari `0.0`, sehingga hasilnya deterministik. Operasi berantai (`a @ b @ c`) dihitung dari kiri.
+- Shape yang tidak cocok tidak pernah sampai ke interpreter; bila terjadi, itu adalah `Internal`. Satu-satunya error runtime khusus tensor adalah `IndexOutOfBounds` untuk indeks non-literal.
 - Interpreter menelusuri AST secara langsung dan belum dioptimalkan; program dengan loop jutaan iterasi akan lambat.
 
 ## 6. Error runtime
 
-`RuntimeError { kind, span }`, dengan `RuntimeErrorKind`: `IntegerOverflow`, `DivisionByZero`, `StackOverflow`, `UninitializedName`, `OutputFailed`, `Internal`.
+`RuntimeError { kind, span }`, dengan `RuntimeErrorKind`: `IntegerOverflow`, `DivisionByZero`, `IndexOutOfBounds`, `StackOverflow`, `UninitializedName`, `OutputFailed`, `Internal`.
 
 Span menunjuk ke ekspresi yang gagal (seluruh ekspresi biner untuk aritmetika, panggilan fungsi untuk `StackOverflow`).
 

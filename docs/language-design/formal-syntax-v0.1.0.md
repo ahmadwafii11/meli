@@ -676,7 +676,7 @@ let result be matrix_a @ matrix_b
 
 Operator `MatrixMultiply` memiliki precedence yang sama dengan operator multiplicative pada v0.1.0.
 
-Validasi operand matrix dilakukan pada tahap type checking.
+Validasi operand matrix dilakukan pada tahap type checking: kedua operand harus tensor 2 dimensi `(m, k)` dan `(k, n)`.
 
 ### 5.7. Unary Expression
 

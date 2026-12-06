@@ -960,3 +960,210 @@ show t
 
     assert_eq!(run(source), "[[1, 4], [2, 5], [3, 6]]\n");
 }
+
+// ----------------------------------------------------------
+// Tensors
+// ----------------------------------------------------------
+
+const A23: &str = "let a: Tensor[f32, 2, 3] be [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]\n";
+const B32: &str = "let b: Tensor[f32, 3, 2] be [[1.0, 0.0], [0.0, 1.0], [2.0, 2.0]]\n";
+
+#[test]
+fn test_show_tensor() {
+    assert_eq!(
+        run(&format!("{A23}show a\n")),
+        "[[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]\n"
+    );
+    assert_eq!(
+        run("let v: Tensor[f32, 2] be [0.5, 1.0]\nshow v\n"),
+        "[0.5, 1.0]\n"
+    );
+}
+
+#[test]
+fn test_tensor_elementwise_arithmetic() {
+    assert_eq!(
+        run(&format!("{A23}show a + a\n")),
+        "[[2.0, 4.0, 6.0], [8.0, 10.0, 12.0]]\n"
+    );
+    assert_eq!(
+        run(&format!("{A23}show a - a\n")),
+        "[[0.0, 0.0, 0.0], [0.0, 0.0, 0.0]]\n"
+    );
+    assert_eq!(
+        run(&format!("{A23}show a * a\n")),
+        "[[1.0, 4.0, 9.0], [16.0, 25.0, 36.0]]\n"
+    );
+    assert_eq!(
+        run(&format!("{A23}show a / a\n")),
+        "[[1.0, 1.0, 1.0], [1.0, 1.0, 1.0]]\n"
+    );
+    assert_eq!(
+        run(&format!("{A23}show -a\n")),
+        "[[-1.0, -2.0, -3.0], [-4.0, -5.0, -6.0]]\n"
+    );
+}
+
+#[test]
+fn test_tensor_scalar_arithmetic() {
+    assert_eq!(
+        run(&format!("{A23}show a * 2.0\n")),
+        "[[2.0, 4.0, 6.0], [8.0, 10.0, 12.0]]\n"
+    );
+    assert_eq!(
+        run(&format!("{A23}show 10.0 - a\n")),
+        "[[9.0, 8.0, 7.0], [6.0, 5.0, 4.0]]\n"
+    );
+    assert_eq!(
+        run(&format!("{A23}show a / 2.0\n")),
+        "[[0.5, 1.0, 1.5], [2.0, 2.5, 3.0]]\n"
+    );
+    // The scalar is the left operand: the order matters.
+    assert_eq!(
+        run("let v: Tensor[f32, 2] be [2.0, 4.0]\nshow 1.0 / v\n"),
+        "[0.5, 0.25]\n"
+    );
+}
+
+#[test]
+fn test_tensor_division_by_zero_follows_ieee() {
+    assert_eq!(
+        run("let v: Tensor[f32, 2] be [1.0, -1.0]\nshow v / 0.0\n"),
+        "[inf, -inf]\n"
+    );
+}
+
+#[test]
+fn test_matrix_multiply() {
+    assert_eq!(
+        run(&format!("{A23}{B32}show a @ b\n")),
+        "[[7.0, 8.0], [16.0, 17.0]]\n"
+    );
+    assert_eq!(
+        run(&format!("{A23}{B32}show b @ a\n")),
+        "[[1.0, 2.0, 3.0], [4.0, 5.0, 6.0], [10.0, 14.0, 18.0]]\n"
+    );
+}
+
+#[test]
+fn test_matrix_multiply_identity() {
+    let source = format!(
+        "{A23}let i: Tensor[f32, 3, 3] be [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]\nshow a @ i is equal to a\n"
+    );
+
+    assert_eq!(run(&source), "true\n");
+}
+
+#[test]
+fn test_matrix_multiply_chain_is_left_associative() {
+    let source = format!("{A23}{B32}show a @ b @ a\n");
+
+    assert_eq!(run(&source), "[[39.0, 54.0, 69.0], [84.0, 117.0, 150.0]]\n");
+}
+
+#[test]
+fn test_matrix_multiply_single_column_and_row() {
+    let source = "\
+let x: Tensor[f32, 1, 3] be [[1.0, 2.0, 3.0]]
+let y: Tensor[f32, 3, 1] be [[4.0], [5.0], [6.0]]
+show x @ y
+show y @ x
+";
+
+    assert_eq!(
+        run(source),
+        "[[32.0]]\n[[4.0, 8.0, 12.0], [5.0, 10.0, 15.0], [6.0, 12.0, 18.0]]\n"
+    );
+}
+
+#[test]
+fn test_tensor_indexing_and_length() {
+    assert_eq!(run(&format!("{A23}show a[1]\n")), "[4.0, 5.0, 6.0]\n");
+    assert_eq!(run(&format!("{A23}show a[1][2]\n")), "6.0\n");
+    assert_eq!(
+        run(&format!("{A23}show length(a)\nshow length(a[0])\n")),
+        "2\n3\n"
+    );
+}
+
+#[test]
+fn test_tensor_index_out_of_bounds_at_runtime() {
+    let source = format!("{A23}let i be 5 - 2\nshow a[i]\n");
+
+    assert!(matches!(
+        error_kind(&source),
+        RuntimeErrorKind::IndexOutOfBounds {
+            index: 3,
+            length: 2
+        }
+    ));
+}
+
+#[test]
+fn test_tensor_has_value_semantics() {
+    let source = "\
+var a: Tensor[f32, 2, 2] be [[1.0, 2.0], [3.0, 4.0]]
+var b: Tensor[f32, 2, 2] be a
+set b[0][0] to 9.0
+set a[1] to [0.0, 0.0]
+show a
+show b
+";
+
+    assert_eq!(
+        run(source),
+        "[[1.0, 2.0], [0.0, 0.0]]\n[[9.0, 2.0], [3.0, 4.0]]\n"
+    );
+}
+
+#[test]
+fn test_tensor_passed_to_a_function_is_copied() {
+    let source = "\
+define function zero_first(t: Tensor[f32, 2]) returns Tensor[f32, 2]:
+    var copy be t
+    set copy[0] to 0.0
+    return copy
+
+let v: Tensor[f32, 2] be [1.0, 2.0]
+show zero_first(v)
+show v
+";
+
+    assert_eq!(run(source), "[0.0, 2.0]\n[1.0, 2.0]\n");
+}
+
+#[test]
+fn test_tensor_equality() {
+    assert_eq!(
+        run(&format!(
+            "{A23}show a is equal to a\nshow a is not equal to a * 2.0\n"
+        )),
+        "true\ntrue\n"
+    );
+}
+
+#[test]
+fn test_tensor_iteration_gives_rows_then_numbers() {
+    let source = format!(
+        "{A23}var total be 0.0\nrepeat for each row in a:\n    repeat for each x in row:\n        set total to total + x\nshow total\n"
+    );
+
+    assert_eq!(run(&source), "21.0\n");
+}
+
+#[test]
+fn test_program_linear_layer() {
+    // y = x @ w + b for a batch of two inputs.
+    let source = "\
+let x: Tensor[f32, 2, 3] be [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]
+let w: Tensor[f32, 3, 2] be [[0.5, -1.0], [0.0, 1.0], [1.0, 0.5]]
+let bias: Tensor[f32, 2, 2] be [[0.1, 0.1], [0.1, 0.1]]
+
+define function layer(input: Tensor[f32, 2, 3], weights: Tensor[f32, 3, 2], offset: Tensor[f32, 2, 2]) returns Tensor[f32, 2, 2]:
+    return input @ weights + offset
+
+show layer(x, w, bias)
+";
+
+    assert_eq!(run(source), "[[3.6, 2.6], [8.1, 4.1]]\n");
+}

@@ -103,13 +103,13 @@ fn test_unknown_type_name() {
 #[test]
 fn test_other_generic_types_are_not_supported_yet() {
     assert_eq!(
-        kinds("let x: Tensor[f32, 3] be 1\n"),
+        kinds("let x: Result[i32, 3] be 1\n"),
         vec![SemanticErrorKind::UnsupportedType {
-            name: "Tensor".to_string()
+            name: "Result".to_string()
         }]
     );
     assert!(matches!(
-        kinds("define function f(x: Tensor[f32, 3]):\n    show 1\n")[..],
+        kinds("define function f(x: Option[f32]):\n    show 1\n")[..],
         [SemanticErrorKind::UnsupportedType { .. }]
     ));
     assert!(matches!(
@@ -250,11 +250,8 @@ fn test_logical_operators() {
 }
 
 #[test]
-fn test_matrix_multiply_is_not_supported_yet() {
-    assert!(matches!(
-        kinds("let x be 1 @ 2\n")[..],
-        [SemanticErrorKind::UnsupportedFeature { .. }]
-    ));
+fn test_matrix_multiply_needs_tensors() {
+    assert_eq!(kinds("let x be 1 @ 2\n"), vec![invalid("@", Type::I32)]);
 }
 
 #[test]
@@ -942,5 +939,315 @@ fn test_array_error_messages() {
     assert_eq!(
         errors[0].to_string(),
         "index 3 is out of bounds for an array of length 3 at line 2, column 9"
+    );
+}
+
+// ----------------------------------------------------------
+// Tensors
+// ----------------------------------------------------------
+
+fn tensor(shape: &[usize]) -> Type {
+    Type::Tensor(shape.to_vec())
+}
+
+const A23: &str = "let a: Tensor[f32, 2, 3] be [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]\n";
+const B32: &str = "let b: Tensor[f32, 3, 2] be [[1.0, 0.0], [0.0, 1.0], [2.0, 2.0]]\n";
+
+#[test]
+fn test_tensor_type_display() {
+    assert_eq!(tensor(&[2, 3]).to_string(), "Tensor[f32, 2, 3]");
+    assert_eq!(tensor(&[4]).to_string(), "Tensor[f32, 4]");
+}
+
+#[test]
+fn test_tensor_literals_with_an_annotation() {
+    ok("let v: Tensor[f32, 3] be [1.0, 2.0, 3.0]\n");
+    ok(A23);
+    ok("let c: Tensor[f32, 2, 2, 2] be [[[1.0, 2.0], [3.0, 4.0]], [[5.0, 6.0], [7.0, 8.0]]]\n");
+    ok("var v: Tensor[f32, 1] be [0.5]\n");
+}
+
+#[test]
+fn test_tensor_literal_wrong_length() {
+    assert_eq!(
+        kinds("let v: Tensor[f32, 3] be [1.0, 2.0]\n"),
+        vec![SemanticErrorKind::TensorLiteralLength {
+            expected: 3,
+            found: 2
+        }]
+    );
+    // The inner dimension is checked for every row.
+    assert_eq!(
+        kinds("let m: Tensor[f32, 2, 2] be [[1.0, 2.0], [3.0]]\n"),
+        vec![SemanticErrorKind::TensorLiteralLength {
+            expected: 2,
+            found: 1
+        }]
+    );
+    assert_eq!(
+        kinds("let m: Tensor[f32, 2, 2] be [[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]]\n"),
+        vec![SemanticErrorKind::TensorLiteralLength {
+            expected: 2,
+            found: 3
+        }]
+    );
+}
+
+#[test]
+fn test_tensor_literal_elements_must_be_f32() {
+    assert_eq!(
+        kinds("let v: Tensor[f32, 2] be [1, 2.0]\n"),
+        vec![mismatch(Type::F32, Type::I32)]
+    );
+    assert_eq!(
+        kinds("let m: Tensor[f32, 2, 1] be [[1.0], 2.0]\n"),
+        vec![mismatch(tensor(&[1]), Type::F32)]
+    );
+}
+
+#[test]
+fn test_tensor_row_can_be_a_variable() {
+    ok("let r: Tensor[f32, 2] be [1.0, 2.0]\nlet m: Tensor[f32, 2, 2] be [r, [3.0, 4.0]]\n");
+}
+
+#[test]
+fn test_tensor_without_an_annotation_is_an_array() {
+    // Only an annotation turns a literal into a tensor.
+    assert_eq!(
+        kinds("let x: Tensor[f32, 2] be [1.0, 2.0]\nlet y: Array[f32, 2] be x\n"),
+        vec![mismatch(array(Type::F32, 2), tensor(&[2]))]
+    );
+    assert_eq!(
+        kinds("let x be [1.0, 2.0]\nlet y: Tensor[f32, 2] be x\n"),
+        vec![mismatch(tensor(&[2]), array(Type::F32, 2))]
+    );
+}
+
+#[test]
+fn test_tensor_type_arguments() {
+    for source in [
+        "let x: Tensor[f32] be [1.0]\n",
+        "let x: Tensor[i32, 2] be [1]\n",
+        "let x: Tensor[2, 3] be [1.0]\n",
+        "let x: Tensor[f32, f32] be [1.0]\n",
+    ] {
+        assert!(
+            matches!(
+                kinds(source)[..],
+                [SemanticErrorKind::InvalidTypeArguments { .. }]
+            ),
+            "source: {source:?}"
+        );
+    }
+}
+
+#[test]
+fn test_tensor_dimension_must_be_positive() {
+    assert_eq!(
+        kinds("let x: Tensor[f32, 0] be [1.0]\n"),
+        vec![SemanticErrorKind::InvalidTensorDimension]
+    );
+    assert_eq!(
+        kinds("let x: Tensor[f32, 2, 2147483648] be [1.0]\n"),
+        vec![SemanticErrorKind::InvalidTensorDimension]
+    );
+}
+
+#[test]
+fn test_tensor_elementwise_operators() {
+    for op in ["+", "-", "*", "/"] {
+        ok(&format!("{A23}let c be a {op} a\n"));
+        ok(&format!("{A23}let c be a {op} 2.0\n"));
+        ok(&format!("{A23}let c be 2.0 {op} a\n"));
+    }
+
+    ok(&format!("{A23}let c: Tensor[f32, 2, 3] be a + a * 2.0\n"));
+    ok(&format!("{A23}let c: Tensor[f32, 2, 3] be -a\n"));
+}
+
+#[test]
+fn test_tensor_elementwise_shape_mismatch() {
+    assert_eq!(
+        kinds(&format!("{A23}{B32}let c be a + b\n")),
+        vec![SemanticErrorKind::TensorShapeMismatch {
+            operator: "+",
+            left: tensor(&[2, 3]),
+            right: tensor(&[3, 2]),
+        }]
+    );
+}
+
+#[test]
+fn test_tensor_operator_errors() {
+    // No implicit conversion from i32, and no remainder for tensors.
+    assert_eq!(
+        kinds(&format!("{A23}let c be a * 2\n")),
+        vec![mismatched("*", tensor(&[2, 3]), Type::I32)]
+    );
+    assert_eq!(
+        kinds(&format!("{A23}let c be a % 2.0\n")),
+        vec![mismatched("%", tensor(&[2, 3]), Type::F32)]
+    );
+    assert_eq!(
+        kinds(&format!("{A23}let c be a % a\n")),
+        vec![invalid("%", tensor(&[2, 3]))]
+    );
+}
+
+#[test]
+fn test_tensor_equality_but_not_order() {
+    ok(&format!("{A23}let same be a is equal to a\n"));
+    ok(&format!("{A23}let diff be a is not equal to a\n"));
+    assert_eq!(
+        kinds(&format!("{A23}let c be a is less than a\n")),
+        vec![invalid("is less than", tensor(&[2, 3]))]
+    );
+    assert_eq!(
+        kinds(&format!("{A23}{B32}let c be a is equal to b\n")),
+        vec![mismatched("is equal to", tensor(&[2, 3]), tensor(&[3, 2]))]
+    );
+}
+
+#[test]
+fn test_matrix_multiply_shapes() {
+    ok(&format!(
+        "{A23}{B32}let c: Tensor[f32, 2, 2] be a @ b\nlet d: Tensor[f32, 3, 3] be b @ a\n"
+    ));
+    // The result shape is checked by the annotation.
+    assert_eq!(
+        kinds(&format!("{A23}{B32}let c: Tensor[f32, 3, 3] be a @ b\n")),
+        vec![mismatch(tensor(&[3, 3]), tensor(&[2, 2]))]
+    );
+    // A chain: (2,3) @ (3,2) @ (2,3) is (2,3).
+    ok(&format!(
+        "{A23}{B32}let c: Tensor[f32, 2, 3] be a @ b @ a\n"
+    ));
+}
+
+#[test]
+fn test_matrix_multiply_inner_dimensions_must_agree() {
+    assert_eq!(
+        kinds(&format!("{A23}let c be a @ a\n")),
+        vec![SemanticErrorKind::MatrixMultiplyShape {
+            left: tensor(&[2, 3]),
+            right: tensor(&[2, 3]),
+        }]
+    );
+}
+
+#[test]
+fn test_matrix_multiply_needs_two_dimensions() {
+    assert_eq!(
+        kinds("let v: Tensor[f32, 3] be [1.0, 2.0, 3.0]\nlet c be v @ v\n"),
+        vec![SemanticErrorKind::MatrixMultiplyShape {
+            left: tensor(&[3]),
+            right: tensor(&[3]),
+        }]
+    );
+    assert_eq!(
+        kinds(&format!("{A23}let c be a @ 2.0\n")),
+        vec![mismatched("@", tensor(&[2, 3]), Type::F32)]
+    );
+}
+
+#[test]
+fn test_matrix_multiply_error_message() {
+    let errors = run_types(&format!("{A23}let c be a @ a\n")).unwrap_err();
+
+    assert_eq!(
+        errors[0].kind.to_string(),
+        "cannot multiply Tensor[f32, 2, 3] by Tensor[f32, 2, 3]: the inner dimensions 3 and 2 differ"
+    );
+}
+
+#[test]
+fn test_tensor_indexing() {
+    ok(&format!(
+        "{A23}let row: Tensor[f32, 3] be a[1]\nlet x: f32 be a[1][2]\n"
+    ));
+    assert_eq!(
+        kinds(&format!("{A23}let x: i32 be a[0][0]\n")),
+        vec![mismatch(Type::I32, Type::F32)]
+    );
+    assert_eq!(
+        kinds(&format!("{A23}let x be a[0][0][0]\n")),
+        vec![SemanticErrorKind::NotIndexable { found: Type::F32 }]
+    );
+}
+
+#[test]
+fn test_tensor_constant_index_out_of_bounds() {
+    assert_eq!(
+        kinds(&format!("{A23}let r be a[2]\n")),
+        vec![SemanticErrorKind::ConstantIndexOutOfBounds {
+            index: 2,
+            length: 2
+        }]
+    );
+    assert_eq!(
+        kinds(&format!("{A23}let x be a[0][3]\n")),
+        vec![SemanticErrorKind::ConstantIndexOutOfBounds {
+            index: 3,
+            length: 3
+        }]
+    );
+}
+
+#[test]
+fn test_tensor_element_assignment() {
+    ok("var a: Tensor[f32, 2, 2] be [[1.0, 2.0], [3.0, 4.0]]\nset a[0][1] to 9.0\n");
+    // A whole row can be replaced by a literal or a tensor of the row shape.
+    ok("var a: Tensor[f32, 2, 2] be [[1.0, 2.0], [3.0, 4.0]]\nset a[0] to [5.0, 6.0]\n");
+    ok("var a: Tensor[f32, 2, 2] be [[1.0, 2.0], [3.0, 4.0]]\nset a to [[0.0, 0.0], [0.0, 0.0]]\n");
+    assert_eq!(
+        kinds("var a: Tensor[f32, 2, 2] be [[1.0, 2.0], [3.0, 4.0]]\nset a[0][1] to 9\n"),
+        vec![mismatch(Type::F32, Type::I32)]
+    );
+    assert_eq!(
+        kinds("var a: Tensor[f32, 2, 2] be [[1.0, 2.0], [3.0, 4.0]]\nset a[0] to [5.0]\n"),
+        vec![SemanticErrorKind::TensorLiteralLength {
+            expected: 2,
+            found: 1
+        }]
+    );
+}
+
+#[test]
+fn test_tensor_length_and_iteration() {
+    ok(&format!(
+        "{A23}let n: i32 be length(a)\nlet m: i32 be length(a[0])\n"
+    ));
+    ok(&format!(
+        "{A23}repeat for each row in a:\n    let r: Tensor[f32, 3] be row\n    repeat for each x in row:\n        let y: f32 be x\n"
+    ));
+}
+
+#[test]
+fn test_tensor_functions() {
+    ok("define function scale(t: Tensor[f32, 2, 2]) returns Tensor[f32, 2, 2]:\n    return t * 0.5\n\nlet r: Tensor[f32, 2, 2] be scale([[1.0, 2.0], [3.0, 4.0]])\n");
+    ok("define function id() returns Tensor[f32, 2]:\n    return [1.0, 2.0]\n");
+    assert_eq!(
+        kinds("define function f(t: Tensor[f32, 2]) returns f32:\n    return t[0]\n\nlet x be f([1.0, 2.0, 3.0])\n"),
+        vec![SemanticErrorKind::TensorLiteralLength {
+            expected: 2,
+            found: 3
+        }]
+    );
+    assert!(matches!(
+        kinds("define function f(t: Tensor[f32, 2]) returns f32:\n    return t[0]\n\nlet x be f(1.0)\n")[..],
+        [SemanticErrorKind::ArgumentTypeMismatch { .. }]
+    ));
+}
+
+#[test]
+fn test_tensor_errors_do_not_cascade() {
+    // The unknown name is a name error; here only the type error counts.
+    assert_eq!(
+        kinds("let a: Tensor[f32, 2] be [1, 2]\nlet b be a + a\n").len(),
+        2
+    );
+    assert_eq!(
+        kinds("let a: Tensor[f32, 0] be [1.0]\nlet b be a + a\n"),
+        vec![SemanticErrorKind::InvalidTensorDimension]
     );
 }

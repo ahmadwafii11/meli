@@ -59,6 +59,24 @@ pub enum SemanticErrorKind {
         expected: &'static str,
     },
     InvalidArrayLength,
+    // A tensor dimension that is zero or larger than i32::MAX.
+    InvalidTensorDimension,
+    // A tensor literal with the wrong number of elements in one dimension.
+    TensorLiteralLength {
+        expected: usize,
+        found: usize,
+    },
+    // `+ - * /` on two tensors of different shapes.
+    TensorShapeMismatch {
+        operator: &'static str,
+        left: Type,
+        right: Type,
+    },
+    // `@` on operands that are not 2-D tensors with matching inner dimensions.
+    MatrixMultiplyShape {
+        left: Type,
+        right: Type,
+    },
     EmptyArrayLiteral,
     // An array of ranges, which are not stored.
     InvalidElementType {
@@ -189,6 +207,34 @@ impl fmt::Display for SemanticErrorKind {
             SemanticErrorKind::InvalidArrayLength => {
                 write!(f, "an array length must be between 1 and 2147483647")
             }
+            SemanticErrorKind::InvalidTensorDimension => {
+                write!(f, "a tensor dimension must be between 1 and 2147483647")
+            }
+            SemanticErrorKind::TensorLiteralLength { expected, found } => write!(
+                f,
+                "this dimension of the tensor has {expected} element(s), but the literal has {found}"
+            ),
+            SemanticErrorKind::TensorShapeMismatch {
+                operator,
+                left,
+                right,
+            } => write!(
+                f,
+                "operator `{operator}` needs tensors of the same shape, found {left} and {right}"
+            ),
+            SemanticErrorKind::MatrixMultiplyShape { left, right } => {
+                match (left, right) {
+                    (Type::Tensor(a), Type::Tensor(b)) if a.len() == 2 && b.len() == 2 => write!(
+                        f,
+                        "cannot multiply {left} by {right}: the inner dimensions {} and {} differ",
+                        a[1], b[0]
+                    ),
+                    _ => write!(
+                        f,
+                        "operator `@` needs two 2-dimensional tensors, found {left} and {right}"
+                    ),
+                }
+            }
             SemanticErrorKind::EmptyArrayLiteral => write!(
                 f,
                 "an empty array is not supported; an array needs at least one element"
@@ -197,7 +243,7 @@ impl fmt::Display for SemanticErrorKind {
                 write!(f, "cannot store {found} in an array")
             }
             SemanticErrorKind::NotIndexable { found } => {
-                write!(f, "cannot index {found}; only arrays can be indexed")
+                write!(f, "cannot index {found}; only arrays and tensors can be indexed")
             }
             SemanticErrorKind::IndexNotInteger { found } => {
                 write!(f, "an index must be i32, found {found}")
@@ -227,7 +273,10 @@ impl fmt::Display for SemanticErrorKind {
                 write!(f, "a condition must be bool, found {found}")
             }
             SemanticErrorKind::NotIterable { found } => {
-                write!(f, "cannot repeat over {found}; use a range such as `0..10` or an array")
+                write!(
+                    f,
+                    "cannot repeat over {found}; use a range such as `0..10`, an array, or a tensor"
+                )
             }
             SemanticErrorKind::RangeBoundNotInteger { found } => {
                 write!(f, "range bounds must be i32, found {found}")

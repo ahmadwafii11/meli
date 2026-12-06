@@ -327,6 +327,8 @@ impl<'o> Interpreter<'o> {
                 .map(Value::I32)
                 .ok_or_else(|| error(RuntimeErrorKind::IntegerOverflow, node.span)),
             (UnaryOperator::Negate, Value::F32(value)) => Ok(Value::F32(-value)),
+            (UnaryOperator::Negate, tensor @ Value::Array(_)) => negate_tensor(&tensor)
+                .ok_or_else(|| internal("invalid operand for a unary operator", node.span)),
             (UnaryOperator::Not, Value::Bool(value)) => Ok(Value::Bool(!value)),
             _ => Err(internal("invalid operand for a unary operator", node.span)),
         }
@@ -487,19 +489,10 @@ fn binary_operation(
     use BinaryOperator::*;
 
     match operator {
-        Add | Subtract | Multiply | Divide | Modulo => match (left, right) {
-            (Value::I32(a), Value::I32(b)) => integer_operation(operator, a, b, span),
-            (Value::F32(a), Value::F32(b)) => Ok(Value::F32(match operator {
-                Add => a + b,
-                Subtract => a - b,
-                Multiply => a * b,
-                Divide => a / b,
-                _ => a % b,
-            })),
-            _ => Err(internal(
-                "invalid operands for an arithmetic operator",
-                span,
-            )),
+        Add | Subtract | Multiply | Divide | Modulo => match (&left, &right) {
+            (Value::I32(a), Value::I32(b)) => integer_operation(operator, *a, *b, span),
+            // Everything else that reaches here is a tensor operation.
+            _ => tensor_operation(operator, &left, &right, span),
         },
         Equal | NotEqual | Greater | Less | GreaterEqual | LessEqual => {
             // Arrays are compared element by element, but only for equality.
@@ -530,9 +523,130 @@ fn binary_operation(
                 _ => matches!(ordering, Some(Ordering::Less | Ordering::Equal)),
             }))
         }
-        MatrixMultiply => Err(internal("matrix multiplication is not supported yet", span)),
+        MatrixMultiply => matrix_multiply(&left, &right, span),
         And | Or => Err(internal("logical operators are handled earlier", span)),
     }
+}
+
+fn float_operation(operator: BinaryOperator, a: f32, b: f32) -> f32 {
+    match operator {
+        BinaryOperator::Add => a + b,
+        BinaryOperator::Subtract => a - b,
+        BinaryOperator::Multiply => a * b,
+        BinaryOperator::Divide => a / b,
+        _ => a % b,
+    }
+}
+
+// f32 arithmetic, applied elementwise when either side is a tensor. A tensor and
+// an f32 combine by using the f32 for every element. Shapes were checked before
+// the program ran, so a mismatch here is an interpreter bug.
+fn tensor_operation(
+    operator: BinaryOperator,
+    left: &Value,
+    right: &Value,
+    span: Span,
+) -> Result<Value> {
+    let apply_all = |items: &[Value], other: &Value, tensor_first: bool| -> Result<Value> {
+        let mut result = Vec::with_capacity(items.len());
+
+        for item in items {
+            result.push(if tensor_first {
+                tensor_operation(operator, item, other, span)?
+            } else {
+                tensor_operation(operator, other, item, span)?
+            });
+        }
+
+        Ok(Value::Array(Rc::new(result)))
+    };
+
+    match (left, right) {
+        (Value::F32(a), Value::F32(b)) => Ok(Value::F32(float_operation(operator, *a, *b))),
+        (Value::Array(a), Value::Array(b)) if a.len() == b.len() => {
+            let mut result = Vec::with_capacity(a.len());
+
+            for (x, y) in a.iter().zip(b.iter()) {
+                result.push(tensor_operation(operator, x, y, span)?);
+            }
+
+            Ok(Value::Array(Rc::new(result)))
+        }
+        (Value::Array(a), scalar @ Value::F32(_)) => apply_all(a, scalar, true),
+        (scalar @ Value::F32(_), Value::Array(b)) => apply_all(b, scalar, false),
+        _ => Err(internal(
+            "invalid operands for an arithmetic operator",
+            span,
+        )),
+    }
+}
+
+fn negate_tensor(value: &Value) -> Option<Value> {
+    match value {
+        Value::F32(x) => Some(Value::F32(-x)),
+        Value::Array(items) => items
+            .iter()
+            .map(negate_tensor)
+            .collect::<Option<Vec<Value>>>()
+            .map(|items| Value::Array(Rc::new(items))),
+        _ => None,
+    }
+}
+
+// The rows of a 2-D tensor as plain numbers.
+fn matrix_rows(value: &Value) -> Option<Vec<Vec<f32>>> {
+    let Value::Array(rows) = value else {
+        return None;
+    };
+
+    rows.iter()
+        .map(|row| match row {
+            Value::Array(cells) => cells
+                .iter()
+                .map(|cell| match cell {
+                    Value::F32(x) => Some(*x),
+                    _ => None,
+                })
+                .collect(),
+            _ => None,
+        })
+        .collect()
+}
+
+// `(m, k) @ (k, n)` gives `(m, n)`. Each cell adds its products in order of the
+// inner index, so the result is the same on every run.
+fn matrix_multiply(left: &Value, right: &Value, span: Span) -> Result<Value> {
+    let (Some(a), Some(b)) = (matrix_rows(left), matrix_rows(right)) else {
+        return Err(internal("`@` needs two 2-dimensional tensors", span));
+    };
+
+    let inner = b.len();
+    let columns = b.first().map_or(0, Vec::len);
+
+    if a.iter().any(|row| row.len() != inner) {
+        return Err(internal("matrix shapes do not agree", span));
+    }
+
+    let rows = a
+        .iter()
+        .map(|row| {
+            let cells = (0..columns)
+                .map(|j| {
+                    let mut sum = 0.0_f32;
+
+                    for (p, x) in row.iter().enumerate() {
+                        sum += x * b[p][j];
+                    }
+
+                    Value::F32(sum)
+                })
+                .collect();
+
+            Value::Array(Rc::new(cells))
+        })
+        .collect();
+
+    Ok(Value::Array(Rc::new(rows)))
 }
 
 fn integer_operation(operator: BinaryOperator, a: i32, b: i32, span: Span) -> Result<Value> {

@@ -80,7 +80,7 @@ melilang::semantic::check_types(program: &Program) -> Result<(), Vec<SemanticErr
 
 `i32`, `f32`, `bool`, `String`, dan `char`. Dua tipe internal: `Unit` (hasil fungsi tanpa `returns`, bukan nilai) dan `Range` (nilai `0..10`). Tipe `Error` dipakai setelah sebuah kesalahan dan cocok dengan tipe apa pun, sehingga satu kesalahan hanya dilaporkan sekali.
 
-Nama tipe peka huruf besar-kecil. Nama lain adalah `UnknownType`. `Array[T, N]` adalah array satu dimensi dengan elemen bertipe `T` dan panjang `N` yang ditulis di tipe (`Array[i32, 3]`). `N` harus literal bulat antara 1 dan `i32::MAX`, dan `T` boleh array lagi (`Array[Array[i32, 3], 2]`). Jumlah argumen yang salah adalah `InvalidTypeArguments`, panjang di luar rentang adalah `InvalidArrayLength`. Tipe generic lain (`Tensor[...]` dan lainnya) adalah `UnsupportedType` sampai Tahap 8.
+Nama tipe peka huruf besar-kecil. Nama lain adalah `UnknownType`. `Array[T, N]` adalah array satu dimensi dengan elemen bertipe `T` dan panjang `N` yang ditulis di tipe (`Array[i32, 3]`). `N` harus literal bulat antara 1 dan `i32::MAX`, dan `T` boleh array lagi (`Array[Array[i32, 3], 2]`). Jumlah argumen yang salah adalah `InvalidTypeArguments`, panjang di luar rentang adalah `InvalidArrayLength`. `Tensor[f32, d1, d2, ...]` dijelaskan di 7.1.2. Tipe generic lain (`List`, `Option`, `Result`, dan lainnya) adalah `UnsupportedType`.
 
 Kecocokan tipe array bersifat mendalam: elemen dan panjang harus sama. `Array[i32, 3]` tidak cocok dengan `Array[i32, 4]`.
 
@@ -93,6 +93,16 @@ Kecocokan tipe array bersifat mendalam: elemen dan panjang harus sama. `Array[i3
 - `length(xs)` menerima array dengan panjang apa pun dan menghasilkan `i32` (`ExpectedArray` bila argumen bukan array).
 - Array boleh menjadi parameter dan hasil fungsi dengan panjang tertulis di tipe.
 - Array hanya bisa dibandingkan dengan `is equal to` dan `is not equal to`, elemen demi elemen. Urutan (`is less than` dan seterusnya) tidak berlaku untuk array.
+
+### 7.1.2. Tensor
+
+- `Tensor[f32, d1, ..., dn]`: `n >= 1`, elemen `f32` saja. Argumen pertama selain `f32`, tanpa dimensi, atau dimensi yang bukan integer adalah `InvalidTypeArguments`; dimensi 0 atau lebih dari `i32::MAX` adalah `InvalidTensorDimension`. Kecocokan tipe membandingkan seluruh shape; `Tensor` dan `Array` tidak pernah cocok satu sama lain.
+- **Literal.** Literal array hanya menjadi tensor bila tipe yang diharapkan diketahui: anotasi `let`/`var`, tipe target `set`, tipe parameter pada panggilan, dan tipe `returns`. Literal diperiksa tingkat demi tingkat terhadap shape: jumlah elemen yang salah adalah `TensorLiteralLength` (setiap baris diperiksa), elemen daun harus `f32` (`TypeMismatch`), dan sebuah baris boleh berupa variabel bertipe tensor yang shape-nya sesuai.
+- **Elementwise.** Dua tensor ber-shape berbeda adalah `TensorShapeMismatch`. Tensor dengan `i32` adalah `MismatchedOperands`. `%` tidak berlaku untuk tensor (`InvalidOperandType` atau `MismatchedOperands`).
+- **`@`.** Kedua operand harus tensor 2-D dengan dimensi dalam sama; selain itu `MatrixMultiplyShape` bila keduanya tensor, atau `InvalidOperandType`/`MismatchedOperands` bila salah satunya bukan tensor.
+- **Indeks.** `t[i]` bertipe tensor tanpa dimensi pertama, atau `f32` bila sisa dimensi habis. Indeks literal diperiksa terhadap dimensi tersebut (`ConstantIndexOutOfBounds`). Mengindeks `f32` adalah `NotIndexable`.
+- `length(t)` memberi dimensi pertama sebagai `i32`; `repeat for each x in t` memberi `x` bertipe baris tersebut.
+- Tensor dapat dibandingkan dengan `is equal to` / `is not equal to` tetapi tidak berurutan. Unary `-` berlaku untuk tensor.
 
 ### 7.2. Literal dan inferensi
 
@@ -112,7 +122,8 @@ Kecocokan tipe array bersifat mendalam: elemen dan panjang harus sama. `Array[i3
 | `is equal to`, `is not equal to` | kedua sisi bertipe sama: `i32`, `f32`, `bool`, `String`, `char`, atau array dari tipe-tipe itu | `bool` |
 | `is greater than`, `is less than`, `is at least`, `is at most` | kedua sisi bertipe sama: `i32`, `f32`, `char` | `bool` |
 | `..` | kedua sisi `i32` | `Range` |
-| `@` | belum didukung (`UnsupportedFeature`) | - |
+| `+ - * /` pada tensor | dua tensor ber-shape sama, atau tensor dan `f32` di salah satu sisi | tipe tensor |
+| `@` | dua tensor 2-D `(m, k)` dan `(k, n)` | `Tensor[f32, m, n]` |
 
 Tidak ada konversi implisit: `1 + 1.0` adalah error. `i32 / i32` menghasilkan `i32`. `String + String` belum didukung; penggabungan string menunggu keputusan desain.
 
@@ -136,7 +147,7 @@ Perbandingan dan operator logika selalu menghasilkan `bool` walau operandnya sal
 
 ### 7.6. Belum didukung
 
-Tensor (tipe `Tensor[...]` adalah `UnsupportedType`), perkalian matriks `@` (`UnsupportedFeature`), array kosong, penggabungan string, serta konversi tipe eksplisit. Tensor dan `@` dirancang di Tahap 8.
+Array kosong, penggabungan string, konversi tipe eksplisit, serta dtype tensor selain `f32`, dimensi dinamis, dan broadcasting.
 
 ## 8. Di luar cakupan
 
@@ -154,5 +165,7 @@ Name resolution: `UndefinedName`, `AlreadyDeclared`, `AssignToImmutable`, `Assig
 Tipe: `TypeMismatch`, `UnknownType`, `UnsupportedType`, `UnsupportedFeature`, `InvalidOperandType`, `MismatchedOperands`, `ConditionNotBool`, `NotIterable`, `RangeBoundNotInteger`, `ArgumentTypeMismatch`, `ReturnTypeMismatch`, `ReturnValueInVoidFunction`, `MissingReturnValue`, `VoidValue`, `NotAValue`, `ExpressionNotCallable`, `IntegerLiteralOutOfRange`, `FloatLiteralOutOfRange`.
 
 Array: `InvalidTypeArguments`, `InvalidArrayLength`, `EmptyArrayLiteral`, `InvalidElementType`, `NotIndexable`, `IndexNotInteger`, `ConstantIndexOutOfBounds`, `ExpectedArray`.
+
+Tensor: `InvalidTensorDimension`, `TensorLiteralLength`, `TensorShapeMismatch`, `MatrixMultiplyShape` (dan `InvalidTypeArguments`, `TypeMismatch`, `ConstantIndexOutOfBounds` yang dipakai bersama array).
 
 Pesan berformat `<pesan> at line L, column C`. Bila `i32` dan `f32` tertukar, pesan menambahkan catatan bahwa tidak ada konversi implisit.
