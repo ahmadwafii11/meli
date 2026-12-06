@@ -265,6 +265,8 @@ pub struct Assignment {
 
 Validasi apakah target merupakan variabel yang dapat diubah dilakukan pada tahap semantic analysis.
 
+Untuk mengubah elemen array (`set xs[1][2] to v`), `Assignment` juga membawa daftar indeks. Lihat bagian 15.1.
+
 ### 4.5. Function Definition
 
 Digunakan untuk mendefinisikan fungsi.
@@ -469,6 +471,7 @@ pub enum Expression {
     Unary(UnaryExpression),
     Binary(BinaryExpression),
     Call(FunctionCall),
+    Index(IndexExpression),
     Grouping(GroupingExpression),
     Range(RangeExpression),
     Array(ArrayExpression),
@@ -727,6 +730,31 @@ pub struct ArrayExpression {
 
 ---
 
+### 5.10. Index Expression
+
+Digunakan untuk membaca elemen array.
+
+Contoh:
+
+```meli
+scores[0]
+grid[1][0]
+```
+
+Struktur:
+
+```rust
+pub struct IndexExpression {
+    pub target: Box<Expression>,
+    pub index: Box<Expression>,
+    pub span: Span,
+}
+```
+
+`grid[1][0]` adalah `IndexExpression` yang `target`-nya `IndexExpression` lain. `span` mencakup target sampai tanda `]`. Parser menerima target apa pun (`f(x)[0]`, `[1, 2][0]`); apakah target berupa array diperiksa oleh type checker.
+
+---
+
 ## 6. Type Expression
 
 Type Expression merepresentasikan tipe data yang ditulis secara eksplisit dalam source code.
@@ -760,7 +788,7 @@ String
 List[i32]
 Option[f32]
 Result[String, i32]
-Array[f32, 224, 224]
+Array[f32, 3]
 Tensor[f32, 224, 224, 3]
 ```
 
@@ -1076,7 +1104,8 @@ Bagian ini mencatat bentuk AST yang benar-benar diimplementasikan di `src/ast/`.
 | `Expression::FunctionCall` | `Expression::Call(FunctionCall)` | Nama varian dipersingkat; struct tetap `FunctionCall`. |
 | `name: String` pada deklarasi, fungsi, dan parameter; `variable: String` pada for loop; `module: Vec<String>` pada import | `Identifier { name, span }`; import menjadi `path: Vec<Identifier>` | Pesan error semantic analysis perlu menunjuk ke nama itu sendiri, bukan ke seluruh deklarasi. `ImportStatement.module` diganti nama menjadi `path`. |
 | `Parameter.type_annotation: Option<TypeExpression>` | `type_annotation: TypeExpression` (wajib) | Grammar mewajibkan tipe pada setiap parameter (`a: i32`). Parser menolak parameter tanpa tipe. |
-| `Assignment.target` | `target: Identifier` | Sama dengan baris di atas. |
+| `Assignment.target` | `target: Identifier` dan `indices: Vec<Expression>` | Nama variabel disimpan sebagai `Identifier`; `indices` kosong untuk assignment biasa dan berisi indeks untuk `set xs[i][j] to v`. |
+| (tidak ada) | `Expression::Index(IndexExpression)` | Indexing array, `xs[i]`. |
 | `TypeExpression::Named(String)` dan `Generic { name, arguments }` | `Named(NamedType)` dan `Generic(GenericType)`, masing-masing membawa `span` | Tipe juga perlu lokasi untuk pesan error. `TypeArgument` tidak berubah. |
 
 ### 15.2. Metode bantu
@@ -1101,7 +1130,8 @@ Bagian ini mencatat bentuk AST yang benar-benar diimplementasikan di `src/ast/`.
 - Escape pada string dan char didecode oleh Parser; Lexer hanya menyimpan teks mentah.
 - Trailing comma ditolak pada argumen, array, dan parameter.
 - Parser tidak memeriksa tipe, tidak memeriksa apakah `return` berada di dalam fungsi, dan tidak memeriksa apakah `set` menyasar variabel `var`. Semua itu urusan semantic analysis.
-- Indexing (`xs[0]`) dan blok satu baris (`when x: show 1`) belum ada di v0.1.0 dan menghasilkan syntax error.
+- Blok satu baris (`when x: show 1`) belum ada di v0.1.0 dan menghasilkan syntax error. Member access (`a.b`) juga belum ada.
+- Indexing dirangkai dengan pemanggilan fungsi sebagai suffix postfix: `f(x)[0](y)`. Hanya identifier yang dapat diindeks di sisi kiri `set`.
 
 ### 15.5. Error
 

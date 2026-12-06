@@ -13,8 +13,7 @@ fn run(source: &str) -> String {
     String::from_utf8(output).unwrap()
 }
 
-// Runs a program that must fail while running. 
-// Returns the output printed so far and the error.
+// Runs a program that must fail while running. Returns the output printed so far and the error.
 fn run_failing(source: &str) -> (String, RuntimeError) {
     let program = compile(source).unwrap_or_else(|d| panic!("compile failed: {d:?}"));
     let mut output = Vec::new();
@@ -597,6 +596,253 @@ fn test_runtime_error_becomes_a_diagnostic() {
 }
 
 // ----------------------------------------------------------
+// Arrays
+// ----------------------------------------------------------
+
+#[test]
+fn test_show_arrays() {
+    assert_eq!(run("show [1, 2, 3]\n"), "[1, 2, 3]\n");
+    assert_eq!(run("show [1.0, 2.5]\n"), "[1.0, 2.5]\n");
+    assert_eq!(run("show [true, false]\n"), "[true, false]\n");
+    assert_eq!(run("show [[1, 2], [3, 4]]\n"), "[[1, 2], [3, 4]]\n");
+}
+
+#[test]
+fn test_text_inside_an_array_is_quoted() {
+    assert_eq!(run("show [\"a\", \"b\"]\n"), "[\"a\", \"b\"]\n");
+    assert_eq!(run("show ['x', 'y']\n"), "['x', 'y']\n");
+    assert_eq!(run("show [\"say \\\"hi\\\"\"]\n"), "[\"say \\\"hi\\\"\"]\n");
+    // On its own, text is still shown without quotes.
+    assert_eq!(run("let xs be [\"a\"]\nshow xs[0]\n"), "a\n");
+}
+
+#[test]
+fn test_reading_elements() {
+    assert_eq!(
+        run("let xs be [10, 20, 30]\nshow xs[0]\nshow xs[2]\nlet i be 1\nshow xs[i]\nshow xs[i + 1]\n"),
+        "10\n30\n20\n30\n"
+    );
+    assert_eq!(run("show [[1, 2], [3, 4]][1][0]\n"), "3\n");
+    assert_eq!(run("let m be [[1, 2], [3, 4]]\nshow m[0]\n"), "[1, 2]\n");
+}
+
+#[test]
+fn test_changing_elements() {
+    assert_eq!(
+        run("var xs be [1, 2, 3]\nset xs[1] to 20\nset xs[2] to xs[0] + xs[1]\nshow xs\n"),
+        "[1, 20, 21]\n"
+    );
+    assert_eq!(
+        run("var m be [[1, 2], [3, 4]]\nset m[1][0] to 30\nshow m\n"),
+        "[[1, 2], [30, 4]]\n"
+    );
+    assert_eq!(
+        run("var m be [[1, 2], [3, 4]]\nset m[0] to [7, 8]\nshow m\n"),
+        "[[7, 8], [3, 4]]\n"
+    );
+    assert_eq!(
+        run("var xs be [1, 2]\nset xs to [3, 4]\nshow xs\n"),
+        "[3, 4]\n"
+    );
+}
+
+#[test]
+fn test_index_is_evaluated_before_the_value() {
+    let source = "\
+define function tick(n: i32) returns i32:
+    show n
+    return n
+var xs be [0, 0, 0]
+set xs[tick(1)] to tick(2)
+";
+
+    assert_eq!(run(source), "1\n2\n");
+}
+
+#[test]
+fn test_assigning_an_array_copies_it() {
+    assert_eq!(
+        run("var a be [1, 2, 3]\nvar b be a\nset b[0] to 99\nshow a\nshow b\n"),
+        "[1, 2, 3]\n[99, 2, 3]\n"
+    );
+    assert_eq!(
+        run("var a be [1, 2, 3]\nlet b be a\nset a[0] to 99\nshow a\nshow b\n"),
+        "[99, 2, 3]\n[1, 2, 3]\n"
+    );
+}
+
+#[test]
+fn test_a_row_taken_from_a_matrix_is_a_copy() {
+    assert_eq!(
+        run("var m be [[1, 2], [3, 4]]\nvar row be m[0]\nset row[0] to 99\nshow m\nshow row\n"),
+        "[[1, 2], [3, 4]]\n[99, 2]\n"
+    );
+}
+
+#[test]
+fn test_a_function_gets_a_copy_and_can_return_a_changed_one() {
+    let source = "\
+define function with_first(xs: Array[i32, 3], v: i32) returns Array[i32, 3]:
+    var copy be xs
+    set copy[0] to v
+    return copy
+let a be [1, 2, 3]
+let b be with_first(a, 9)
+show a
+show b
+";
+
+    assert_eq!(run(source), "[1, 2, 3]\n[9, 2, 3]\n");
+}
+
+#[test]
+fn test_repeating_over_an_array() {
+    assert_eq!(
+        run("repeat for each x in [3, 1, 2]:\n    show x\n"),
+        "3\n1\n2\n"
+    );
+    assert_eq!(
+        run("repeat for each row in [[1, 2], [3, 4]]:\n    show row\n"),
+        "[1, 2]\n[3, 4]\n"
+    );
+    assert_eq!(
+        run("var total be 0\nrepeat for each x in [1, 2, 3, 4]:\n    set total to total + x\nshow total\n"),
+        "10\n"
+    );
+}
+
+#[test]
+fn test_changing_an_array_inside_its_own_loop_does_not_change_the_loop() {
+    assert_eq!(
+        run("var xs be [1, 2, 3]\nrepeat for each x in xs:\n    set xs[2] to 0\n    show x\nshow xs\n"),
+        "1\n2\n3\n[1, 2, 0]\n"
+    );
+}
+
+#[test]
+fn test_length() {
+    assert_eq!(run("show length([1, 2, 3])\n"), "3\n");
+    assert_eq!(run("show length([[1, 2]])\n"), "1\n");
+    assert_eq!(
+        run("let xs be [5, 6, 7]\nrepeat for each i in 0..length(xs):\n    show xs[i]\n"),
+        "5\n6\n7\n"
+    );
+}
+
+#[test]
+fn test_a_program_function_hides_length() {
+    assert_eq!(
+        run("define function length(a: i32) returns i32:\n    return a * 2\nshow length(4)\n"),
+        "8\n"
+    );
+}
+
+#[test]
+fn test_array_equality() {
+    assert_eq!(run("show [1, 2] is equal to [1, 2]\n"), "true\n");
+    assert_eq!(run("show [1, 2] is equal to [1, 3]\n"), "false\n");
+    assert_eq!(run("show [1, 2] is not equal to [1, 3]\n"), "true\n");
+    assert_eq!(run("show [[1], [2]] is equal to [[1], [2]]\n"), "true\n");
+    assert_eq!(run("show [0.0 / 0.0] is equal to [0.0 / 0.0]\n"), "false\n");
+}
+
+#[test]
+fn test_arrays_in_functions() {
+    let source = "\
+define function sum(xs: Array[i32, 4]) returns i32:
+    var total be 0
+    repeat for each x in xs:
+        set total to total + x
+    return total
+show sum([1, 2, 3, 4])
+";
+
+    assert_eq!(run(source), "10\n");
+}
+
+#[test]
+fn test_index_out_of_bounds_when_reading() {
+    let (output, error) = run_failing("let xs be [1, 2, 3]\nshow 1\nlet i be 3\nshow xs[i]\n");
+
+    assert_eq!(output, "1\n");
+    assert_eq!(
+        error.kind,
+        RuntimeErrorKind::IndexOutOfBounds {
+            index: 3,
+            length: 3
+        }
+    );
+    assert_eq!(error.span.start.line, 4);
+    assert_eq!(error.span.start.column, 6);
+}
+
+#[test]
+fn test_negative_index() {
+    assert_eq!(
+        error_kind("let xs be [1, 2]\nlet i be 0 - 1\nshow xs[i]\n"),
+        RuntimeErrorKind::IndexOutOfBounds {
+            index: -1,
+            length: 2
+        }
+    );
+}
+
+#[test]
+fn test_index_out_of_bounds_when_changing() {
+    assert_eq!(
+        error_kind("var xs be [1, 2]\nlet i be 2\nset xs[i] to 5\n"),
+        RuntimeErrorKind::IndexOutOfBounds {
+            index: 2,
+            length: 2
+        }
+    );
+    assert_eq!(
+        error_kind("var m be [[1, 2], [3, 4]]\nlet j be 2\nset m[0][j] to 1\n"),
+        RuntimeErrorKind::IndexOutOfBounds {
+            index: 2,
+            length: 2
+        }
+    );
+    assert_eq!(
+        error_kind("var m be [[1, 2], [3, 4]]\nlet i be 5\nset m[i][0] to 1\n"),
+        RuntimeErrorKind::IndexOutOfBounds {
+            index: 5,
+            length: 2
+        }
+    );
+}
+
+#[test]
+fn test_a_failed_change_leaves_the_array_untouched() {
+    let (output, _) = run_failing("var xs be [1, 2]\nlet i be 2\nshow xs\nset xs[i] to 5\n");
+
+    assert_eq!(output, "[1, 2]\n");
+}
+
+#[test]
+fn test_many_element_changes() {
+    assert_eq!(
+        run("var xs be [0, 0, 0]\nrepeat for each i in 0..100000:\n    set xs[0] to xs[0] + 1\nshow xs\n"),
+        "[100000, 0, 0]\n"
+    );
+}
+
+#[test]
+fn test_a_range_is_not_built_in_memory() {
+    // Visiting 2 billion numbers would not fit in memory if the range were stored.
+    let source = "\
+define function first_three() returns i32:
+    repeat for each i in 0..2000000000:
+        when i is equal to 3:
+            return i
+    return -1
+show first_three()
+";
+
+    assert_eq!(run(source), "3\n");
+}
+
+// ----------------------------------------------------------
 // Whole programs
 // ----------------------------------------------------------
 
@@ -679,4 +925,38 @@ repeat for each epoch in 1..EPOCHS + 1:
     }
 
     assert_eq!(run(source), expected);
+}
+
+#[test]
+fn test_program_bubble_sort() {
+    let source = "\
+var numbers: Array[i32, 5] be [5, 2, 9, 1, 7]
+
+repeat for each pass in 0..length(numbers) - 1:
+    repeat for each i in 0..length(numbers) - 1 - pass:
+        when numbers[i] is greater than numbers[i + 1]:
+            let temp be numbers[i]
+            set numbers[i] to numbers[i + 1]
+            set numbers[i + 1] to temp
+
+show numbers
+";
+
+    assert_eq!(run(source), "[1, 2, 5, 7, 9]\n");
+}
+
+#[test]
+fn test_program_matrix_transpose() {
+    let source = "\
+let a be [[1, 2, 3], [4, 5, 6]]
+var t be [[0, 0], [0, 0], [0, 0]]
+
+repeat for each r in 0..2:
+    repeat for each c in 0..3:
+        set t[c][r] to a[r][c]
+
+show t
+";
+
+    assert_eq!(run(source), "[[1, 4], [2, 5], [3, 6]]\n");
 }

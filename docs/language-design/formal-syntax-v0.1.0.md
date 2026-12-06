@@ -216,7 +216,8 @@ assignment_statement =
     Newline ;
 
 assignment_target =
-    Identifier ;
+    Identifier,
+    { index_suffix } ;
 ```
 
 Contoh:
@@ -225,9 +226,17 @@ Contoh:
 set current_epoch to 10
 ```
 
-Pada v0.1.0, assignment hanya diperbolehkan terhadap identifier.
+Sasaran assignment adalah sebuah identifier, boleh diikuti satu atau lebih indeks untuk mengubah elemen array:
 
-Validasi apakah identifier telah dideklarasikan dan bersifat mutable dilakukan pada semantic analysis.
+```meli
+set current_epoch to 10
+set scores[2] to 0.5
+set grid[1][0] to 7
+```
+
+Hanya identifier yang dapat diindeks di sisi kiri `set`; `set f(x)[0] to 1` adalah syntax error.
+
+Validasi apakah identifier telah dideklarasikan dan bersifat mutable (`var`) dilakukan pada semantic analysis.
 
 ### 4.5. Function Definition
 
@@ -503,7 +512,7 @@ Urutan precedence dari tertinggi (Priority 1) ke terendah (Priority 8):
 
 | Priority | Production | Operators | Associativity |
 |---|---|---|---|
-| 1 | `postfix_expression`, `grouping_expression` | Function call, grouping | Left |
+| 1 | `postfix_expression`, `grouping_expression` | Function call, indexing, grouping | Left |
 | 2 | `unary_expression` | Unary `-`, `not` | Prefix |
 | 3 | `multiplicative_expression` | `*`, `/`, `%`, `@` | Left |
 | 4 | `additive_expression` | `+`, `-` | Left |
@@ -755,7 +764,12 @@ Ketentuan:
 ```ebnf
 postfix_expression =
     primary_expression,
-    { function_call_suffix } ;
+    { function_call_suffix | index_suffix } ;
+
+index_suffix =
+    LeftBracket,
+    expression,
+    RightBracket ;
 
 function_call_suffix =
     LeftParen,
@@ -773,9 +787,17 @@ Contoh:
 calculate_accuracy(90.0, 100.0)
 ```
 
-Function call menghasilkan `FunctionCall` dalam AST.
+Function call menghasilkan `FunctionCall` dalam AST. Indexing menghasilkan `IndexExpression`:
 
-Pada v0.1.0, method call, member access, dan indexing belum menjadi bagian dari grammar postfix.
+```meli
+scores[0]
+grid[1][0]
+make_scores()[2]
+```
+
+Suffix dapat dirangkai dan dicampur, dibaca dari kiri ke kanan: `f(x)[0](y)` adalah panggilan dari elemen pertama hasil `f(x)`.
+
+Pada v0.1.0, method call dan member access belum menjadi bagian dari grammar postfix.
 
 ### 5.10. Primary Expression
 
@@ -909,7 +931,7 @@ List[i32]
 Option[f32]
 Result[String, i32]
 Tensor[f32, 224, 224, 3]
-Array[f32, 224, 224]
+Array[f32, 3]
 ```
 
 Contoh penggunaan:
@@ -925,7 +947,7 @@ Ketentuan:
 - Generic type menggunakan tanda kurung siku.
 - Generic type dapat menerima type argument dan integer dimension.
 - `Array`, `List`, `Option`, `Result`, dan `Tensor` bukan keyword. Semuanya adalah `Identifier` biasa dan dikenali sebagai `generic_type` ketika diikuti tanda kurung siku. Tidak ada production khusus untuk array.
-- Validitas nama tipe, jumlah argumen, dan jenis argumen (tipe atau dimensi integer) diperiksa oleh type checker. Contohnya, `Array[f32, 224, 224]` valid secara sintaks, sedangkan apakah `Array` menerima dua dimensi ditentukan oleh type checker.
+- Validitas nama tipe, jumlah argumen, dan jenis argumen (tipe atau dimensi integer) diperiksa oleh type checker. Contohnya, `Array[f32, 224, 224]` valid secara sintaks, tetapi type checker menolaknya karena `Array` hanya menerima satu tipe elemen dan satu panjang (`Array[T, N]`); data berdimensi banyak adalah tugas `Tensor`.
 - Type annotation selalu ditulis dengan tanda titik dua setelah nama, misalnya `let epochs: i32 be 100`. Keyword `as` tidak digunakan untuk type annotation.
 
 Catatan implementasi: AST TypeExpression menggunakan `TypeArgument` agar integer dimension pada `Tensor[f32, 224, 224, 3]` dapat direpresentasikan. Detailnya dijelaskan pada AST Structure Bagian 6.

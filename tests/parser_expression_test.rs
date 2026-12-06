@@ -224,6 +224,61 @@ fn test_call_binds_tighter_than_unary() {
 }
 
 #[test]
+fn test_indexing() {
+    assert_eq!(e("xs[0]"), "(index xs 0)");
+    assert_eq!(e("xs[i + 1]"), "(index xs (+ i 1))");
+    assert_eq!(e("m[0][1]"), "(index (index m 0) 1)");
+    assert_eq!(e("xs[ys[0]]"), "(index xs (index ys 0))");
+}
+
+#[test]
+fn test_indexing_works_on_any_postfix_target() {
+    assert_eq!(e("f(x)[2]"), "(index (call f x) 2)");
+    assert_eq!(e("[1, 2][0]"), "(index (array 1 2) 0)");
+    assert_eq!(e("(xs)[0]"), "(index (group xs) 0)");
+    assert_eq!(e("xs[0](1)"), "(call (index xs 0) 1)");
+}
+
+#[test]
+fn test_indexing_binds_tighter_than_unary_and_binary_operators() {
+    assert_eq!(e("-xs[0]"), "(neg (index xs 0))");
+    assert_eq!(
+        e("xs[0] + xs[1] * 2"),
+        "(+ (index xs 0) (* (index xs 1) 2))"
+    );
+    assert_eq!(e("not flags[0]"), "(not (index flags 0))");
+}
+
+#[test]
+fn test_index_may_be_a_range_or_any_expression() {
+    assert_eq!(e("xs[0..2]"), "(index xs (range 0 2))");
+}
+
+#[test]
+fn test_index_errors() {
+    assert!(matches!(
+        err_kind("xs[]"),
+        ParseErrorKind::MissingExpression { .. }
+    ));
+    assert!(matches!(
+        err_kind("xs[1"),
+        ParseErrorKind::MissingClosingDelimiter { expected: "]", .. }
+    ));
+    assert!(matches!(
+        err_kind("xs[1,2]"),
+        ParseErrorKind::MissingClosingDelimiter { expected: "]", .. }
+    ));
+}
+
+#[test]
+fn test_index_span_covers_target_and_brackets() {
+    let program = parse("xs[1 + 2]").unwrap();
+    let span = program.statements[0].span();
+
+    assert_eq!((span.start.offset, span.end.offset), (0, 9));
+}
+
+#[test]
 fn test_arrays() {
     assert_eq!(e("[]"), "(array)");
     assert_eq!(e("[1, 2, 3]"), "(array 1 2 3)");

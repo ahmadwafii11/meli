@@ -3,7 +3,7 @@ use std::io::Write;
 use std::rc::Rc;
 
 use super::error::{RuntimeError, RuntimeErrorKind};
-use super::scope::{Binding, Scope};
+use super::scope::{Binding, BuiltinFunction, Scope};
 use super::value::Value;
 use super::MAX_CALL_DEPTH;
 
@@ -20,7 +20,13 @@ enum Flow {
 
 pub fn run_program(program: &Program, output: &mut dyn Write) -> Result<()> {
     let mut interpreter = Interpreter { output, depth: 0 };
-    let globals = Scope::new(None);
+
+    // Built-in functions live in a scope outside the program's, so a program can hide them.
+    let prelude = Scope::new(None);
+
+    prelude.declare("length", Binding::Builtin(BuiltinFunction::Length));
+
+    let globals = Scope::new(Some(prelude));
 
     interpreter.exec_block(&program.statements, &globals)?;
 
@@ -42,8 +48,8 @@ fn error(kind: RuntimeErrorKind, span: Span) -> RuntimeError {
 }
 
 impl<'o> Interpreter<'o> {
-    // Runs a list of statements in `scope`. 
-    // Functions are declared first, so they can be called before their definition.
+    // Runs a list of statements in `scope`. Functions are declared first,
+    // so they can be called before their definition.
     fn exec_block<'a>(
         &mut self,
         statements: &'a [Statement],
@@ -86,13 +92,7 @@ impl<'o> Interpreter<'o> {
 
                 scope.declare(&node.name.name, Binding::Value(value));
             }
-            Statement::Assignment(node) => {
-                let value = self.eval(&node.value, scope)?;
-
-                if !scope.assign(&node.target.name, value) {
-                    return Err(internal("assignment to an unknown variable", node.span));
-                }
-            }
+            Statement::Assignment(node) => self.exec_assignment(node, scope)?,
             // Declared when the enclosing block started.
             Statement::FunctionDefinition(_) => {}
             Statement::Conditional(node) => {
@@ -111,17 +111,33 @@ impl<'o> Interpreter<'o> {
                 }
             }
             Statement::ForLoop(node) => {
-                let Value::Range { start, end } = self.eval(&node.iterable, scope)? else {
-                    return Err(internal("only a range can be repeated over", node.span));
-                };
-
-                for index in start..end {
-                    let inner = Scope::new(Some(scope.clone()));
-
-                    inner.declare(&node.variable.name, Binding::Value(Value::I32(index)));
-
-                    if let Flow::Return(value) = self.exec_block(&node.body.statements, &inner)? {
-                        return Ok(Flow::Return(value));
+                match self.eval(&node.iterable, scope)? {
+                    // A range is walked number by number, never stored.
+                    Value::Range { start, end } => {
+                        for number in start..end {
+                            if let Flow::Return(value) =
+                                self.exec_iteration(node, Value::I32(number), scope)?
+                            {
+                                return Ok(Flow::Return(value));
+                            }
+                        }
+                    }
+                    // Holding the array keeps what the loop visits fixed, even if the
+                    // body changes the variable: the first change makes a private copy.
+                    Value::Array(items) => {
+                        for item in items.iter() {
+                            if let Flow::Return(value) =
+                                self.exec_iteration(node, item.clone(), scope)?
+                            {
+                                return Ok(Flow::Return(value));
+                            }
+                        }
+                    }
+                    _ => {
+                        return Err(internal(
+                            "only a range or an array can be repeated over",
+                            node.span,
+                        ))
                     }
                 }
             }
@@ -169,6 +185,56 @@ impl<'o> Interpreter<'o> {
         Ok(Flow::Normal)
     }
 
+    // One pass of a `repeat for each` loop, in a scope of its own.
+    fn exec_iteration<'a>(
+        &mut self,
+        node: &'a ForLoop,
+        item: Value,
+        scope: &Rc<Scope<'a>>,
+    ) -> Result<Flow> {
+        let inner = Scope::new(Some(scope.clone()));
+
+        inner.declare(&node.variable.name, Binding::Value(item));
+
+        self.exec_block(&node.body.statements, &inner)
+    }
+
+    // `set x to v` and `set xs[i][j] to v`
+    fn exec_assignment<'a>(&mut self, node: &'a Assignment, scope: &Rc<Scope<'a>>) -> Result<()> {
+        let mut indices = Vec::with_capacity(node.indices.len());
+
+        for index in &node.indices {
+            match self.eval(index, scope)? {
+                Value::I32(number) => indices.push(number),
+                _ => return Err(internal("an index is not an integer", index.span())),
+            }
+        }
+
+        let value = self.eval(&node.value, scope)?;
+
+        if indices.is_empty() {
+            if scope.assign(&node.target.name, value) {
+                return Ok(());
+            }
+
+            return Err(internal("assignment to an unknown variable", node.span));
+        }
+
+        let result = scope.update(&node.target.name, |slot| set_element(slot, &indices, value));
+
+        match result {
+            Some(Ok(())) => Ok(()),
+            Some(Err(ElementError::OutOfBounds { index, length })) => Err(error(
+                RuntimeErrorKind::IndexOutOfBounds { index, length },
+                node.target.span,
+            )),
+            Some(Err(ElementError::NotAnArray)) => {
+                Err(internal("only an array can be indexed", node.span))
+            }
+            None => Err(internal("assignment to an unknown variable", node.span)),
+        }
+    }
+
     fn eval_bool<'a>(&mut self, expression: &'a Expression, scope: &Rc<Scope<'a>>) -> Result<bool> {
         match self.eval(expression, scope)? {
             Value::Bool(value) => Ok(value),
@@ -202,7 +268,36 @@ impl<'o> Interpreter<'o> {
                     _ => Err(internal("range bounds are not integers", node.span)),
                 }
             }
-            Expression::Array(node) => Err(internal("arrays are not supported yet", node.span)),
+            Expression::Index(node) => {
+                let target = self.eval(&node.target, scope)?;
+                let index = self.eval(&node.index, scope)?;
+
+                match (target, index) {
+                    (Value::Array(items), Value::I32(number)) => element_at(&items, number)
+                        .ok_or_else(|| {
+                            error(
+                                RuntimeErrorKind::IndexOutOfBounds {
+                                    index: number,
+                                    length: items.len(),
+                                },
+                                node.span,
+                            )
+                        }),
+                    _ => Err(internal(
+                        "only an array can be indexed by an integer",
+                        node.span,
+                    )),
+                }
+            }
+            Expression::Array(node) => {
+                let mut items = Vec::with_capacity(node.elements.len());
+
+                for element in &node.elements {
+                    items.push(self.eval(element, scope)?);
+                }
+
+                Ok(Value::Array(Rc::new(items)))
+            }
         }
     }
 
@@ -264,12 +359,12 @@ impl<'o> Interpreter<'o> {
             return Err(internal("only a function name can be called", node.span));
         };
 
-        let Some(Binding::Function {
-            definition,
-            scope: defining_scope,
-        }) = scope.get(&callee.name)
-        else {
-            return Err(internal("the callee is not a function", callee.span));
+        let (definition, defining_scope) = match scope.get(&callee.name) {
+            Some(Binding::Function { definition, scope }) => (definition, scope),
+            Some(Binding::Builtin(BuiltinFunction::Length)) => {
+                return self.eval_length(node, scope);
+            }
+            _ => return Err(internal("the callee is not a function", callee.span)),
         };
 
         // Arguments are evaluated in the caller's scope, from left to right.
@@ -310,6 +405,66 @@ impl<'o> Interpreter<'o> {
     }
 }
 
+impl<'o> Interpreter<'o> {
+    // `length(xs)`
+    fn eval_length<'a>(&mut self, node: &'a FunctionCall, scope: &Rc<Scope<'a>>) -> Result<Value> {
+        let [argument] = &node.arguments[..] else {
+            return Err(internal("`length` takes one argument", node.span));
+        };
+
+        match self.eval(argument, scope)? {
+            Value::Array(items) => i32::try_from(items.len())
+                .map(Value::I32)
+                .map_err(|_| error(RuntimeErrorKind::IntegerOverflow, node.span)),
+            _ => Err(internal("`length` needs an array", node.span)),
+        }
+    }
+}
+
+fn element_at(items: &[Value], index: i32) -> Option<Value> {
+    usize::try_from(index)
+        .ok()
+        .and_then(|position| items.get(position))
+        .cloned()
+}
+
+enum ElementError {
+    OutOfBounds { index: i32, length: usize },
+    NotAnArray,
+}
+
+// Stores `value` at `slot[indices[0]][indices[1]]...`.
+fn set_element(
+    slot: &mut Value,
+    indices: &[i32],
+    value: Value,
+) -> std::result::Result<(), ElementError> {
+    let Value::Array(items) = slot else {
+        return Err(ElementError::NotAnArray);
+    };
+
+    let Some((&index, rest)) = indices.split_first() else {
+        return Err(ElementError::NotAnArray);
+    };
+
+    let length = items.len();
+
+    let Some(position) = usize::try_from(index).ok().filter(|&p| p < length) else {
+        return Err(ElementError::OutOfBounds { index, length });
+    };
+
+    // Copies the array first if another variable still shares it.
+    let items = Rc::make_mut(items);
+
+    if rest.is_empty() {
+        items[position] = value;
+
+        Ok(())
+    } else {
+        set_element(&mut items[position], rest, value)
+    }
+}
+
 fn eval_literal(node: &LiteralExpression) -> Result<Value> {
     Ok(match &node.value {
         Literal::Integer(value) => Value::I32(
@@ -347,6 +502,15 @@ fn binary_operation(
             )),
         },
         Equal | NotEqual | Greater | Less | GreaterEqual | LessEqual => {
+            // Arrays are compared element by element, but only for equality.
+            if let (Value::Array(a), Value::Array(b)) = (&left, &right) {
+                return match operator {
+                    Equal => Ok(Value::Bool(a == b)),
+                    NotEqual => Ok(Value::Bool(a != b)),
+                    _ => Err(internal("arrays have no order", span)),
+                };
+            }
+
             let ordering = match (&left, &right) {
                 (Value::I32(a), Value::I32(b)) => a.partial_cmp(b),
                 (Value::F32(a), Value::F32(b)) => a.partial_cmp(b),

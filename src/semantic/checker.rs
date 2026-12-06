@@ -22,8 +22,13 @@ pub fn check_types(program: &Program) -> Result<(), Vec<SemanticError>> {
         return_type: None,
     };
 
+    // Built-in functions sit in a scope of their own, outside the program's.
+    checker.scopes.push(false);
+    checker.declare("length", Entry::Builtin(Builtin::Length));
+
     checker.scopes.push(false);
     checker.check_statements(&program.statements);
+    checker.scopes.pop();
     checker.scopes.pop();
 
     if checker.errors.is_empty() {
@@ -38,9 +43,15 @@ pub fn check_types(program: &Program) -> Result<(), Vec<SemanticError>> {
 }
 
 #[derive(Clone)]
+enum Builtin {
+    Length, // `length(xs)`: the number of elements of an array, as an i32.
+}
+
+#[derive(Clone)]
 enum Entry {
     Value(Type),
     Function { params: Vec<Type>, ret: Type },
+    Builtin(Builtin),
     Module,
 }
 
@@ -56,7 +67,8 @@ impl Checker {
     }
 
     fn declare(&mut self, name: &str, entry: Entry) {
-        let _ = self.scopes.declare(name, entry); // Duplicates were already reported by name resolution.
+        // Duplicates were already reported by name resolution.
+        let _ = self.scopes.declare(name, entry);
     }
 
     fn in_scope(&mut self, function_boundary: bool, body: impl FnOnce(&mut Self)) {
@@ -65,10 +77,16 @@ impl Checker {
         self.scopes.pop();
     }
 
-    // Reports a mismatch unless either side is already an error.
-    fn expect(&mut self, expected: Type, found: Type, span: Span) {
-        if expected != Type::Error && found != Type::Error && expected != found {
-            self.error(SemanticErrorKind::TypeMismatch { expected, found }, span);
+    // Reports a mismatch unless the types agree or one is already an error.
+    fn expect(&mut self, expected: &Type, found: &Type, span: Span) {
+        if !expected.matches(found) {
+            self.error(
+                SemanticErrorKind::TypeMismatch {
+                    expected: expected.clone(),
+                    found: found.clone(),
+                },
+                span,
+            );
         }
     }
 
@@ -90,6 +108,9 @@ impl Checker {
                     Type::Error
                 }
             },
+            TypeExpression::Generic(generic) if generic.name == "Array" => {
+                self.resolve_array_type(generic)
+            }
             TypeExpression::Generic(generic) => {
                 self.error(
                     SemanticErrorKind::UnsupportedType {
@@ -100,6 +121,32 @@ impl Checker {
                 Type::Error
             }
         }
+    }
+
+    // `Array[T, N]`
+    fn resolve_array_type(&mut self, generic: &GenericType) -> Type {
+        let [TypeArgument::Type(element), TypeArgument::Integer(length)] = &generic.arguments[..]
+        else {
+            self.error(
+                SemanticErrorKind::InvalidTypeArguments {
+                    name: generic.name.clone(),
+                    expected: "an element type and a length, as in `Array[i32, 3]`",
+                },
+                generic.span,
+            );
+
+            return Type::Error;
+        };
+
+        let element = self.resolve_type(element);
+
+        if *length == 0 || *length > i32::MAX as usize {
+            self.error(SemanticErrorKind::InvalidArrayLength, generic.span);
+
+            return Type::Error;
+        }
+
+        Type::Array(Box::new(element), *length)
     }
 
     // ---- statements ----
@@ -136,7 +183,7 @@ impl Checker {
                     Some(type_expression) => {
                         let expected = self.resolve_type(type_expression);
 
-                        self.expect(expected, found, node.value.span());
+                        self.expect(&expected, &found, node.value.span());
 
                         expected
                     }
@@ -150,15 +197,7 @@ impl Checker {
 
                 self.declare(&node.name.name, Entry::Value(value));
             }
-            Statement::Assignment(node) => {
-                let value = self.value_type(&node.value);
-
-                if let Some(lookup) = self.scopes.lookup(&node.target.name) {
-                    if let Entry::Value(target) = lookup.symbol {
-                        self.expect(target, value, node.value.span());
-                    }
-                }
-            }
+            Statement::Assignment(node) => self.check_assignment(node),
             Statement::FunctionDefinition(node) => self.check_function(node),
             Statement::Conditional(node) => {
                 for branch in &node.branches {
@@ -175,6 +214,7 @@ impl Checker {
 
                 let variable = match iterable {
                     Type::Range => Type::I32,
+                    Type::Array(element, _) => *element,
                     Type::Error => Type::Error,
                     other => {
                         self.error(
@@ -205,9 +245,29 @@ impl Checker {
                 }
             }
             Statement::Expression(node) => {
-                self.check_expression(&node.expression); // The only place where a call that returns nothing is allowed.
+                // The only place where a call that returns nothing is allowed.
+                self.check_expression(&node.expression);
             }
         }
+    }
+
+    // `set x to v` and `set xs[i][j] to v`
+    fn check_assignment(&mut self, node: &Assignment) {
+        let value = self.value_type(&node.value);
+
+        let Some(lookup) = self.scopes.lookup(&node.target.name) else {
+            return;
+        };
+
+        let Entry::Value(mut slot) = lookup.symbol else {
+            return;
+        };
+
+        for index in &node.indices {
+            slot = self.index_step(slot, index, node.target.span);
+        }
+
+        self.expect(&slot, &value, node.value.span());
     }
 
     fn check_function(&mut self, function: &FunctionDefinition) {
@@ -231,7 +291,7 @@ impl Checker {
     }
 
     fn check_return(&mut self, node: &ReturnStatement) {
-        let Some(expected) = self.return_type else {
+        let Some(expected) = self.return_type.clone() else {
             return; // `return` outside a function is a name-resolution error.
         };
 
@@ -250,7 +310,7 @@ impl Checker {
             (Some(value), expected) => {
                 let found = self.value_type(value);
 
-                if expected != Type::Error && found != Type::Error && expected != found {
+                if !expected.matches(&found) {
                     self.error(
                         SemanticErrorKind::ReturnTypeMismatch { expected, found },
                         value.span(),
@@ -263,7 +323,7 @@ impl Checker {
     fn check_condition(&mut self, condition: &Expression) {
         let found = self.value_type(condition);
 
-        if found != Type::Bool && found != Type::Error {
+        if !Type::Bool.matches(&found) {
             self.error(
                 SemanticErrorKind::ConditionNotBool { found },
                 condition.span(),
@@ -291,7 +351,7 @@ impl Checker {
             Expression::Identifier(node) => match self.scopes.lookup(&node.name) {
                 Some(lookup) => match lookup.symbol {
                     Entry::Value(ty) => ty,
-                    Entry::Function { .. } | Entry::Module => {
+                    Entry::Function { .. } | Entry::Builtin(_) | Entry::Module => {
                         self.error(
                             SemanticErrorKind::NotAValue {
                                 name: node.name.clone(),
@@ -306,12 +366,17 @@ impl Checker {
             Expression::Unary(node) => self.check_unary(node),
             Expression::Binary(node) => self.check_binary(node),
             Expression::Call(node) => self.check_call(node),
+            Expression::Index(node) => {
+                let target = self.value_type(&node.target);
+
+                self.index_step(target, &node.index, node.target.span())
+            }
             Expression::Grouping(node) => self.value_type(&node.expression),
             Expression::Range(node) => {
                 for bound in [&node.start, &node.end] {
                     let found = self.value_type(bound);
 
-                    if found != Type::I32 && found != Type::Error {
+                    if !Type::I32.matches(&found) {
                         self.error(
                             SemanticErrorKind::RangeBoundNotInteger { found },
                             bound.span(),
@@ -321,18 +386,78 @@ impl Checker {
 
                 Type::Range
             }
-            Expression::Array(node) => {
-                for element in &node.elements {
-                    self.value_type(element);
+            Expression::Array(node) => self.check_array(node),
+        }
+    }
+
+    // `[a, b, c]`: every element must have the type of the first one.
+    fn check_array(&mut self, node: &ArrayExpression) -> Type {
+        if node.elements.is_empty() {
+            self.error(SemanticErrorKind::EmptyArrayLiteral, node.span);
+
+            return Type::Error;
+        }
+
+        let types: Vec<Type> = node
+            .elements
+            .iter()
+            .map(|element| self.value_type(element))
+            .collect();
+
+        // The first element whose type is known sets the type of the array.
+        let element = types
+            .iter()
+            .find(|ty| !ty.is_error())
+            .cloned()
+            .unwrap_or(Type::Error);
+
+        if element == Type::Range {
+            self.error(
+                SemanticErrorKind::InvalidElementType { found: element },
+                node.span,
+            );
+
+            return Type::Error;
+        }
+
+        for (expression, found) in node.elements.iter().zip(&types) {
+            self.expect(&element, found, expression.span());
+        }
+
+        Type::Array(Box::new(element), node.elements.len())
+    }
+
+    // Checks `container[index]` and returns the type of the element.
+    // `container_span` is where a "cannot index" error points.
+    fn index_step(&mut self, container: Type, index: &Expression, container_span: Span) -> Type {
+        let found = self.value_type(index);
+
+        if !Type::I32.matches(&found) {
+            self.error(SemanticErrorKind::IndexNotInteger { found }, index.span());
+        }
+
+        match container {
+            Type::Array(element, length) => {
+                if let Some(value) = constant_index(index) {
+                    if value < 0 || value >= length as i64 {
+                        self.error(
+                            SemanticErrorKind::ConstantIndexOutOfBounds {
+                                index: value,
+                                length,
+                            },
+                            index.span(),
+                        );
+                    }
                 }
 
+                *element
+            }
+            Type::Error => Type::Error,
+            other => {
                 self.error(
-                    SemanticErrorKind::UnsupportedFeature {
-                        feature: "array values",
-                    },
-                    node.span,
+                    SemanticErrorKind::NotIndexable { found: other },
+                    container_span,
                 );
-
                 Type::Error
             }
         }
@@ -375,18 +500,15 @@ impl Checker {
         }
 
         let operand = self.value_type(&node.operand);
+        let is_not = node.operator == UnaryOperator::Not;
 
         let (operator, allowed) = match node.operator {
             UnaryOperator::Negate => ("-", operand.is_numeric()),
             UnaryOperator::Not => ("not", operand == Type::Bool),
         };
 
-        if operand == Type::Error {
-            return if node.operator == UnaryOperator::Not {
-                Type::Bool
-            } else {
-                Type::Error
-            };
+        if operand.is_error() {
+            return if is_not { Type::Bool } else { Type::Error };
         }
 
         if !allowed {
@@ -398,11 +520,7 @@ impl Checker {
                 node.span,
             );
 
-            return if node.operator == UnaryOperator::Not {
-                Type::Bool
-            } else {
-                Type::Error
-            };
+            return if is_not { Type::Bool } else { Type::Error };
         }
 
         operand
@@ -414,9 +532,10 @@ impl Checker {
         let left = self.value_type(&node.left);
         let right = self.value_type(&node.right);
         let operator = operator_text(node.operator);
-        let has_error = left == Type::Error || right == Type::Error;
+        let has_error = left.is_error() || right.is_error();
 
-        // Comparisons and logical operators always produce bool, so later checks (such as a `when` condition) still work after an operand error.
+        // Comparisons and logical operators always produce bool, so later
+        // checks (such as a `when` condition) still work after an operand error.
         match node.operator {
             And | Or => {
                 if !has_error && !(left == Type::Bool && right == Type::Bool) {
@@ -450,12 +569,7 @@ impl Checker {
                 Type::Error
             }
             Equal | NotEqual => {
-                let comparable = matches!(
-                    left,
-                    Type::I32 | Type::F32 | Type::Bool | Type::String | Type::Char
-                );
-
-                if !has_error && !(left == right && comparable) {
+                if !has_error && !(left.matches(&right) && left.is_comparable()) {
                     self.operand_error(operator, left, right, node.span);
                 }
 
@@ -491,10 +605,13 @@ impl Checker {
     }
 
     fn check_call(&mut self, call: &FunctionCall) -> Type {
-        let signature = match call.callee.as_ref() {
+        let callee = match call.callee.as_ref() {
             Expression::Identifier(callee) => match self.scopes.lookup(&callee.name) {
                 Some(lookup) => match lookup.symbol {
                     Entry::Function { params, ret } => Some((callee.name.clone(), params, ret)),
+                    Entry::Builtin(Builtin::Length) => {
+                        return self.check_length_call(call);
+                    }
                     Entry::Value(found) => {
                         self.error(
                             SemanticErrorKind::ExpressionNotCallable { found },
@@ -517,7 +634,7 @@ impl Checker {
             other => {
                 let found = self.value_type(other);
 
-                if found != Type::Error {
+                if !found.is_error() {
                     self.error(
                         SemanticErrorKind::ExpressionNotCallable { found },
                         other.span(),
@@ -534,7 +651,7 @@ impl Checker {
             .map(|argument| self.value_type(argument))
             .collect();
 
-        let Some((name, params, ret)) = signature else {
+        let Some((name, params, ret)) = callee else {
             return Type::Error;
         };
 
@@ -545,13 +662,13 @@ impl Checker {
             .zip(&call.arguments)
             .enumerate()
         {
-            if *expected != Type::Error && *found != Type::Error && expected != found {
+            if !expected.matches(found) {
                 self.error(
                     SemanticErrorKind::ArgumentTypeMismatch {
                         function: name.clone(),
                         position: index + 1,
-                        expected: *expected,
-                        found: *found,
+                        expected: expected.clone(),
+                        found: found.clone(),
                     },
                     argument.span(),
                 );
@@ -559,6 +676,41 @@ impl Checker {
         }
 
         ret
+    }
+
+    // `length(xs)` accepts any array and gives an i32.
+    fn check_length_call(&mut self, call: &FunctionCall) -> Type {
+        for argument in &call.arguments {
+            let found = self.value_type(argument);
+
+            if !matches!(found, Type::Array(..) | Type::Error) {
+                self.error(SemanticErrorKind::ExpectedArray { found }, argument.span());
+            }
+        }
+
+        Type::I32
+    }
+}
+
+// The value of an index written as a plain integer, such as `3` or `-1`.
+fn constant_index(index: &Expression) -> Option<i64> {
+    match index {
+        Expression::Literal(LiteralExpression {
+            value: Literal::Integer(value),
+            ..
+        }) => Some(*value),
+        Expression::Unary(UnaryExpression {
+            operator: UnaryOperator::Negate,
+            operand,
+            ..
+        }) => match operand.as_ref() {
+            Expression::Literal(LiteralExpression {
+                value: Literal::Integer(value),
+                ..
+            }) => Some(-*value),
+            _ => None,
+        },
+        _ => None,
     }
 }
 

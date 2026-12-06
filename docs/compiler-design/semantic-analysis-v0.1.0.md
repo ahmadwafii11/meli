@@ -65,7 +65,7 @@ Aturan:
 - `use ml.layers` hanya mencatat nama modul `ml` di scope saat ini. Isi modul tidak diperiksa, karena member access belum ada di v0.1.0.
 - `use ml` yang diulang di scope yang sama tidak menjadi error.
 - `use ml` ketika `ml` sudah dideklarasikan sebagai hal lain adalah `AlreadyDeclared`.
-- Karena tidak ada fungsi bawaan selain statement `show`, memanggil fungsi yang tidak didefinisikan di program adalah `UndefinedName`.
+- Satu-satunya fungsi bawaan adalah `length(xs)`. Ia berada di scope prelude di luar scope global, sehingga program boleh menyembunyikannya dengan mendeklarasikan nama `length` sendiri. Memanggil fungsi lain yang tidak didefinisikan di program adalah `UndefinedName`.
 
 ## 7. Type Checker
 
@@ -80,7 +80,19 @@ melilang::semantic::check_types(program: &Program) -> Result<(), Vec<SemanticErr
 
 `i32`, `f32`, `bool`, `String`, dan `char`. Dua tipe internal: `Unit` (hasil fungsi tanpa `returns`, bukan nilai) dan `Range` (nilai `0..10`). Tipe `Error` dipakai setelah sebuah kesalahan dan cocok dengan tipe apa pun, sehingga satu kesalahan hanya dilaporkan sekali.
 
-Nama tipe peka huruf besar-kecil. Nama lain adalah `UnknownType`. Tipe generic (`Array[...]`, `Tensor[...]`, dan lainnya) adalah `UnsupportedType` sampai sistem tipenya dirancang.
+Nama tipe peka huruf besar-kecil. Nama lain adalah `UnknownType`. `Array[T, N]` adalah array satu dimensi dengan elemen bertipe `T` dan panjang `N` yang ditulis di tipe (`Array[i32, 3]`). `N` harus literal bulat antara 1 dan `i32::MAX`, dan `T` boleh array lagi (`Array[Array[i32, 3], 2]`). Jumlah argumen yang salah adalah `InvalidTypeArguments`, panjang di luar rentang adalah `InvalidArrayLength`. Tipe generic lain (`Tensor[...]` dan lainnya) adalah `UnsupportedType` sampai Tahap 8.
+
+Kecocokan tipe array bersifat mendalam: elemen dan panjang harus sama. `Array[i32, 3]` tidak cocok dengan `Array[i32, 4]`.
+
+### 7.1.1. Array
+
+- Literal `[a, b, c]`: elemen pertama yang tipenya diketahui menentukan tipe elemen, elemen lain harus cocok. Panjang literal menjadi panjang tipe.
+- Literal kosong `[]` adalah `EmptyArrayLiteral`. Elemen bertipe `Range` adalah `InvalidElementType`.
+- `xs[i]`: `xs` harus array (`NotIndexable`) dan `i` harus `i32` (`IndexNotInteger`). Hasilnya bertipe elemen. Indeks literal di luar batas adalah `ConstantIndexOutOfBounds` saat kompilasi; indeks non-literal diperiksa saat berjalan.
+- `set xs[i] to v`: hanya untuk `var`, dan `v` harus bertipe elemen. Indeks bersarang (`set m[0][1] to 5`) ditelusuri langkah demi langkah.
+- `length(xs)` menerima array dengan panjang apa pun dan menghasilkan `i32` (`ExpectedArray` bila argumen bukan array).
+- Array boleh menjadi parameter dan hasil fungsi dengan panjang tertulis di tipe.
+- Array hanya bisa dibandingkan dengan `is equal to` dan `is not equal to`, elemen demi elemen. Urutan (`is less than` dan seterusnya) tidak berlaku untuk array.
 
 ### 7.2. Literal dan inferensi
 
@@ -97,7 +109,7 @@ Nama tipe peka huruf besar-kecil. Nama lain adalah `UnknownType`. Tipe generic (
 | `-` (unary) | `i32` atau `f32` | tipe operand |
 | `not` | `bool` | `bool` |
 | `and`, `or` | kedua sisi `bool` | `bool` |
-| `is equal to`, `is not equal to` | kedua sisi bertipe sama: `i32`, `f32`, `bool`, `String`, `char` | `bool` |
+| `is equal to`, `is not equal to` | kedua sisi bertipe sama: `i32`, `f32`, `bool`, `String`, `char`, atau array dari tipe-tipe itu | `bool` |
 | `is greater than`, `is less than`, `is at least`, `is at most` | kedua sisi bertipe sama: `i32`, `f32`, `char` | `bool` |
 | `..` | kedua sisi `i32` | `Range` |
 | `@` | belum didukung (`UnsupportedFeature`) | - |
@@ -109,7 +121,7 @@ Perbandingan dan operator logika selalu menghasilkan `bool` walau operandnya sal
 ### 7.4. Pernyataan
 
 - Kondisi `when`, `otherwise when`, dan `repeat while` harus `bool` (`ConditionNotBool`).
-- `repeat for each x in e`: `e` harus `Range` (`NotIterable`), dan `x` bertipe `i32`.
+- `repeat for each x in e`: `e` harus `Range` (`x` bertipe `i32`) atau array (`x` bertipe elemen). Selain itu adalah `NotIterable`.
 - `set x to v`: tipe `v` harus sama dengan tipe `x`.
 - `show` menerima nilai bertipe apa pun, kecuali panggilan yang tidak mengembalikan apa-apa.
 
@@ -124,7 +136,7 @@ Perbandingan dan operator logika selalu menghasilkan `bool` walau operandnya sal
 
 ### 7.6. Belum didukung
 
-Array dan tensor (nilai `[1, 2]` adalah `UnsupportedFeature`, tipe generic adalah `UnsupportedType`), perkalian matriks `@`, penggabungan string, serta konversi tipe eksplisit. Semuanya menunggu rancangan sistem tipe ML.
+Tensor (tipe `Tensor[...]` adalah `UnsupportedType`), perkalian matriks `@` (`UnsupportedFeature`), array kosong, penggabungan string, serta konversi tipe eksplisit. Tensor dan `@` dirancang di Tahap 8.
 
 ## 8. Di luar cakupan
 
@@ -140,5 +152,7 @@ Array dan tensor (nilai `[1, 2]` adalah `UnsupportedFeature`, tipe generic adala
 Name resolution: `UndefinedName`, `AlreadyDeclared`, `AssignToImmutable`, `AssignToConstant`, `AssignToNonVariable`, `ReturnOutsideFunction`, `OuterVariableInFunction`, `NotCallable`, `WrongArgumentCount`.
 
 Tipe: `TypeMismatch`, `UnknownType`, `UnsupportedType`, `UnsupportedFeature`, `InvalidOperandType`, `MismatchedOperands`, `ConditionNotBool`, `NotIterable`, `RangeBoundNotInteger`, `ArgumentTypeMismatch`, `ReturnTypeMismatch`, `ReturnValueInVoidFunction`, `MissingReturnValue`, `VoidValue`, `NotAValue`, `ExpressionNotCallable`, `IntegerLiteralOutOfRange`, `FloatLiteralOutOfRange`.
+
+Array: `InvalidTypeArguments`, `InvalidArrayLength`, `EmptyArrayLiteral`, `InvalidElementType`, `NotIndexable`, `IndexNotInteger`, `ConstantIndexOutOfBounds`, `ExpectedArray`.
 
 Pesan berformat `<pesan> at line L, column C`. Bila `i32` dan `f32` tertukar, pesan menambahkan catatan bahwa tidak ada konversi implisit.

@@ -1,4 +1,5 @@
 use std::fmt;
+use std::rc::Rc;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value {
@@ -8,6 +9,9 @@ pub enum Value {
     String(String),
     Char(char),
     Range { start: i32, end: i32 },
+    // Arrays behave like values: giving an array to another variable copies it.
+    // The copy is delayed until one of them changes (`Rc::make_mut`).
+    Array(Rc<Vec<Value>>),
     Unit, // The result of a function that returns nothing.
 }
 
@@ -30,6 +34,15 @@ fn format_f32(value: f32) -> String {
     }
 }
 
+// How a value looks inside an array: text is quoted so `["a", "b"]` is not `[a, b]`.
+fn format_element(value: &Value) -> String {
+    match value {
+        Value::String(text) => format!("{text:?}"),
+        Value::Char(ch) => format!("{ch:?}"),
+        other => other.to_string(),
+    }
+}
+
 // The text `show` prints.
 impl fmt::Display for Value {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -40,6 +53,11 @@ impl fmt::Display for Value {
             Value::String(value) => write!(f, "{value}"),
             Value::Char(value) => write!(f, "{value}"),
             Value::Range { start, end } => write!(f, "{start}..{end}"),
+            Value::Array(items) => {
+                let parts: Vec<String> = items.iter().map(format_element).collect();
+
+                write!(f, "[{}]", parts.join(", "))
+            }
             Value::Unit => Ok(()),
         }
     }

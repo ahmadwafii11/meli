@@ -20,6 +20,10 @@ fn kinds(source: &str) -> Vec<SemanticErrorKind> {
     }
 }
 
+fn array(element: Type, length: usize) -> Type {
+    Type::Array(Box::new(element), length)
+}
+
 fn mismatch(expected: Type, found: Type) -> SemanticErrorKind {
     SemanticErrorKind::TypeMismatch { expected, found }
 }
@@ -97,15 +101,19 @@ fn test_unknown_type_name() {
 }
 
 #[test]
-fn test_generic_types_are_not_supported_yet() {
+fn test_other_generic_types_are_not_supported_yet() {
     assert_eq!(
-        kinds("let x: Array[f32, 3] be 1\n"),
+        kinds("let x: Tensor[f32, 3] be 1\n"),
         vec![SemanticErrorKind::UnsupportedType {
-            name: "Array".to_string()
+            name: "Tensor".to_string()
         }]
     );
     assert!(matches!(
         kinds("define function f(x: Tensor[f32, 3]):\n    show 1\n")[..],
+        [SemanticErrorKind::UnsupportedType { .. }]
+    ));
+    assert!(matches!(
+        kinds("let x: List[i32] be 1\n")[..],
         [SemanticErrorKind::UnsupportedType { .. }]
     ));
 }
@@ -506,20 +514,6 @@ define function calculate_accuracy(correct: f32, total: f32) returns f32:
 }
 
 // ----------------------------------------------------------
-// Unsupported features
-// ----------------------------------------------------------
-
-#[test]
-fn test_array_values_are_not_supported_yet() {
-    assert!(matches!(
-        kinds("let a be [1, 2, 3]\n")[..],
-        [SemanticErrorKind::UnsupportedFeature { .. }]
-    ));
-    // Elements are still checked.
-    assert_eq!(kinds("let a be [1 + true]\n").len(), 2);
-}
-
-// ----------------------------------------------------------
 // Cascading errors
 // ----------------------------------------------------------
 
@@ -631,4 +625,322 @@ repeat for each epoch in 0..EPOCHS:
     if let Err(errors) = check(&program) {
         panic!("{errors:?}");
     }
+}
+
+// ----------------------------------------------------------
+// Arrays
+// ----------------------------------------------------------
+
+#[test]
+fn test_array_literals_get_an_array_type() {
+    ok("let xs be [1, 2, 3]\nlet ys: Array[i32, 3] be xs\n");
+    ok("let fs: Array[f32, 2] be [1.0, 2.5]\n");
+    ok("let ss: Array[String, 1] be [\"a\"]\n");
+    ok("let m be [[1, 2], [3, 4]]\nlet n: Array[Array[i32, 2], 2] be m\n");
+}
+
+#[test]
+fn test_array_length_is_part_of_the_type() {
+    assert_eq!(
+        kinds("let xs: Array[i32, 2] be [1, 2, 3]\n"),
+        vec![mismatch(array(Type::I32, 2), array(Type::I32, 3))]
+    );
+}
+
+#[test]
+fn test_array_element_type_is_part_of_the_type() {
+    assert_eq!(
+        kinds("let xs: Array[f32, 2] be [1, 2]\n"),
+        vec![mismatch(array(Type::F32, 2), array(Type::I32, 2))]
+    );
+}
+
+#[test]
+fn test_array_elements_must_have_the_same_type() {
+    assert_eq!(
+        kinds("let xs be [1, 2.0]\n"),
+        vec![mismatch(Type::I32, Type::F32)]
+    );
+    assert_eq!(kinds("let xs be [1, true, 3]\n").len(), 1);
+    assert_eq!(kinds("let xs be [[1, 2], [3]]\n").len(), 1);
+}
+
+#[test]
+fn test_empty_array_is_not_supported() {
+    assert_eq!(
+        kinds("let xs be []\n"),
+        vec![SemanticErrorKind::EmptyArrayLiteral]
+    );
+}
+
+#[test]
+fn test_arrays_of_ranges_are_rejected() {
+    assert_eq!(
+        kinds("let xs be [0..2]\n"),
+        vec![SemanticErrorKind::InvalidElementType { found: Type::Range }]
+    );
+}
+
+#[test]
+fn test_array_type_arguments() {
+    for source in [
+        "let x: Array[i32] be [1]\n",
+        "let x: Array[3, i32] be [1]\n",
+        "let x: Array[i32, 3, 4] be [1]\n",
+        "let x: Array[i32, i32] be [1]\n",
+    ] {
+        assert!(
+            matches!(
+                kinds(source)[..],
+                [SemanticErrorKind::InvalidTypeArguments { .. }]
+            ),
+            "source: {source:?}"
+        );
+    }
+}
+
+#[test]
+fn test_array_length_limits() {
+    assert_eq!(
+        kinds("let x: Array[i32, 0] be [1]\n"),
+        vec![SemanticErrorKind::InvalidArrayLength]
+    );
+    assert_eq!(
+        kinds("let x: Array[i32, 2147483648] be [1]\n"),
+        vec![SemanticErrorKind::InvalidArrayLength]
+    );
+}
+
+#[test]
+fn test_unknown_element_type_in_an_array_type() {
+    assert_eq!(
+        kinds("let x: Array[Foo, 3] be [1, 2, 3]\n"),
+        vec![SemanticErrorKind::UnknownType {
+            name: "Foo".to_string()
+        }]
+    );
+}
+
+#[test]
+fn test_indexing() {
+    ok("let xs be [1, 2, 3]\nlet a: i32 be xs[0]\nlet b: i32 be xs[a]\n");
+    ok("let m be [[1, 2], [3, 4]]\nlet row: Array[i32, 2] be m[0]\nlet v: i32 be m[0][1]\n");
+    ok("let xs be [1.5]\nlet v: f32 be xs[0]\n");
+}
+
+#[test]
+fn test_index_must_be_an_integer() {
+    assert_eq!(
+        kinds("let xs be [1, 2]\nshow xs[1.5]\n"),
+        vec![SemanticErrorKind::IndexNotInteger { found: Type::F32 }]
+    );
+    assert_eq!(
+        kinds("let xs be [1, 2]\nshow xs[true]\n"),
+        vec![SemanticErrorKind::IndexNotInteger { found: Type::Bool }]
+    );
+}
+
+#[test]
+fn test_only_arrays_can_be_indexed() {
+    assert_eq!(
+        kinds("let a be 5\nshow a[0]\n"),
+        vec![SemanticErrorKind::NotIndexable { found: Type::I32 }]
+    );
+    assert_eq!(
+        kinds("let s be \"abc\"\nshow s[0]\n"),
+        vec![SemanticErrorKind::NotIndexable {
+            found: Type::String
+        }]
+    );
+}
+
+#[test]
+fn test_literal_index_outside_the_array_is_a_compile_error() {
+    let outside =
+        |index: i64| vec![SemanticErrorKind::ConstantIndexOutOfBounds { index, length: 3 }];
+
+    ok("let xs be [1, 2, 3]\nshow xs[0]\nshow xs[2]\n");
+    assert_eq!(kinds("let xs be [1, 2, 3]\nshow xs[3]\n"), outside(3));
+    assert_eq!(kinds("let xs be [1, 2, 3]\nshow xs[-1]\n"), outside(-1));
+}
+
+#[test]
+fn test_computed_index_is_left_to_run_time() {
+    ok("let xs be [1, 2, 3]\nlet i be 10\nshow xs[i]\nshow xs[1 + 5]\n");
+}
+
+#[test]
+fn test_assigning_to_an_element() {
+    ok("var xs be [1, 2, 3]\nset xs[0] to 5\nset xs[1] to xs[2] + 1\n");
+    ok("var m be [[1, 2], [3, 4]]\nset m[0][1] to 9\nset m[1] to [7, 8]\n");
+}
+
+#[test]
+fn test_element_assignment_types() {
+    assert_eq!(
+        kinds("var xs be [1, 2]\nset xs[0] to 2.0\n"),
+        vec![mismatch(Type::I32, Type::F32)]
+    );
+    assert_eq!(
+        kinds("var m be [[1, 2], [3, 4]]\nset m[0] to [7]\n"),
+        vec![mismatch(array(Type::I32, 2), array(Type::I32, 1))]
+    );
+    assert_eq!(
+        kinds("var xs be [1, 2]\nset xs[5] to 1\n"),
+        vec![SemanticErrorKind::ConstantIndexOutOfBounds {
+            index: 5,
+            length: 2
+        }]
+    );
+    assert_eq!(
+        kinds("var a be 1\nset a[0] to 1\n"),
+        vec![SemanticErrorKind::NotIndexable { found: Type::I32 }]
+    );
+}
+
+#[test]
+fn test_assigning_a_whole_array() {
+    ok("var xs be [1, 2]\nset xs to [3, 4]\n");
+    assert_eq!(
+        kinds("var xs be [1, 2]\nset xs to [3, 4, 5]\n"),
+        vec![mismatch(array(Type::I32, 2), array(Type::I32, 3))]
+    );
+}
+
+#[test]
+fn test_repeating_over_an_array() {
+    ok("repeat for each x in [1, 2, 3]:\n    let y: i32 be x\n");
+    ok("let names be [\"a\", \"b\"]\nrepeat for each n in names:\n    let s: String be n\n");
+    ok("repeat for each row in [[1, 2], [3, 4]]:\n    let r: Array[i32, 2] be row\n");
+    assert_eq!(
+        kinds("repeat for each x in [1.0]:\n    let k: i32 be x\n"),
+        vec![mismatch(Type::I32, Type::F32)]
+    );
+}
+
+#[test]
+fn test_length_gives_an_i32() {
+    ok("let xs be [1, 2]\nlet n: i32 be length(xs)\nlet m: i32 be length([[1], [2]])\n");
+    ok("let xs be [1, 2]\nrepeat for each i in 0..length(xs):\n    show xs[i]\n");
+}
+
+#[test]
+fn test_length_needs_an_array() {
+    assert_eq!(
+        kinds("show length(5)\n"),
+        vec![SemanticErrorKind::ExpectedArray { found: Type::I32 }]
+    );
+    assert_eq!(
+        kinds("show length(\"abc\")\n"),
+        vec![SemanticErrorKind::ExpectedArray {
+            found: Type::String
+        }]
+    );
+}
+
+#[test]
+fn test_length_is_not_a_value() {
+    assert_eq!(
+        kinds("let f be length\n"),
+        vec![SemanticErrorKind::NotAValue {
+            name: "length".to_string()
+        }]
+    );
+}
+
+#[test]
+fn test_a_program_may_define_its_own_length() {
+    ok("define function length(a: i32) returns i32:\n    return a\nshow length(3)\n");
+}
+
+#[test]
+fn test_arrays_as_parameters_and_results() {
+    let sum =
+        "define function sum(xs: Array[i32, 3]) returns i32:\n    return xs[0] + xs[1] + xs[2]\n";
+
+    ok(&format!(
+        "{sum}show sum([1, 2, 3])\nlet a be [4, 5, 6]\nshow sum(a)\n"
+    ));
+    assert_eq!(
+        kinds(&format!("{sum}show sum([1, 2])\n")),
+        vec![SemanticErrorKind::ArgumentTypeMismatch {
+            function: "sum".to_string(),
+            position: 1,
+            expected: array(Type::I32, 3),
+            found: array(Type::I32, 2),
+        }]
+    );
+    ok("define function pair() returns Array[i32, 2]:\n    return [1, 2]\nlet p: Array[i32, 2] be pair()\n");
+    assert_eq!(
+        kinds("define function pair() returns Array[i32, 2]:\n    return [1.0, 2.0]\n"),
+        vec![SemanticErrorKind::ReturnTypeMismatch {
+            expected: array(Type::I32, 2),
+            found: array(Type::F32, 2),
+        }]
+    );
+}
+
+#[test]
+fn test_arrays_can_be_compared_for_equality_only() {
+    ok("let a: bool be [1, 2] is equal to [1, 2]\nlet b be [[1], [2]] is not equal to [[1], [3]]\n");
+    assert_eq!(
+        kinds("show [1, 2] is equal to [1, 2, 3]\n"),
+        vec![mismatched(
+            "is equal to",
+            array(Type::I32, 2),
+            array(Type::I32, 3)
+        )]
+    );
+    assert_eq!(
+        kinds("show [1, 2] is less than [1, 3]\n"),
+        vec![invalid("is less than", array(Type::I32, 2))]
+    );
+}
+
+#[test]
+fn test_arithmetic_on_arrays_is_rejected() {
+    assert_eq!(
+        kinds("show [1] + [2]\n"),
+        vec![invalid("+", array(Type::I32, 1))]
+    );
+}
+
+#[test]
+fn test_an_array_is_not_a_condition() {
+    assert_eq!(
+        kinds("when [true]:\n    show 1\n"),
+        vec![SemanticErrorKind::ConditionNotBool {
+            found: array(Type::Bool, 1)
+        }]
+    );
+}
+
+#[test]
+fn test_array_errors_do_not_cascade() {
+    // The bad element is reported once; the array still has a usable type.
+    assert_eq!(
+        kinds("let xs be [1 + true, 2]\nlet n: i32 be xs[0]\n").len(),
+        1
+    );
+    // Indexing a value of unknown type says nothing more.
+    ok("let a be missing\nlet n: i32 be a[0]\n");
+    // A bad index does not hide the element type.
+    assert_eq!(kinds("let xs be [1, 2]\nlet n: bool be xs[1.5]\n").len(), 2);
+}
+
+#[test]
+fn test_array_error_messages() {
+    let errors = run_types("let xs: Array[i32, 2] be [1, 2, 3]\n").unwrap_err();
+
+    assert_eq!(
+        errors[0].to_string(),
+        "expected Array[i32, 2], found Array[i32, 3] at line 1, column 26"
+    );
+
+    let errors = run_types("let xs be [1, 2, 3]\nshow xs[3]\n").unwrap_err();
+
+    assert_eq!(
+        errors[0].to_string(),
+        "index 3 is out of bounds for an array of length 3 at line 2, column 9"
+    );
 }

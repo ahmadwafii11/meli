@@ -49,6 +49,7 @@ pub fn expr(e: &Expression) -> String {
             s.push(')');
             s
         }
+        Expression::Index(i) => format!("(index {} {})", expr(&i.target), expr(&i.index)),
         Expression::Grouping(g) => format!("(group {})", expr(&g.expression)),
         Expression::Range(r) => format!("(range {} {})", expr(&r.start), expr(&r.end)),
         Expression::Array(a) => {
@@ -100,7 +101,10 @@ pub fn stmt(s: &Statement) -> String {
             }
         }
         Statement::ConstantDeclaration(c) => format!("(define {} {})", c.name.name, expr(&c.value)),
-        Statement::Assignment(a) => format!("(set {} {})", a.target.name, expr(&a.value)),
+        Statement::Assignment(a) => {
+            let indices: String = a.indices.iter().map(|i| format!("[{}]", expr(i))).collect();
+            format!("(set {}{} {})", a.target.name, indices, expr(&a.value))
+        }
         Statement::FunctionDefinition(f) => {
             let params: Vec<String> = f
                 .parameters

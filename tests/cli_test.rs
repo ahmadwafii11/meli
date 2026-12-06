@@ -271,7 +271,13 @@ fn test_run_an_empty_file() {
 // whoever edits it, so the output is not compared.
 #[test]
 fn test_examples_pass_check_and_run() {
-    for name in ["hello.mlg", "factorial.mlg", "fizzbuzz.mlg", "training.mlg"] {
+    for name in [
+        "hello.mlg",
+        "factorial.mlg",
+        "fizzbuzz.mlg",
+        "training.mlg",
+        "arrays.mlg",
+    ] {
         let path = example(name);
 
         let checked = meli(&["check", &path]);

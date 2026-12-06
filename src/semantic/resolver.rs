@@ -2,7 +2,11 @@ use super::error::{SemanticError, SemanticErrorKind};
 use super::scope::{ScopeStack, Symbol, SymbolKind};
 
 use crate::ast::*;
-use crate::span::Span;
+use crate::span::{Position, Span};
+
+// Functions that exist in every program. 
+// They live in a scope outside the program's own, so a program may define a name of its own that hides one.
+pub const BUILTIN_FUNCTIONS: [(&str, usize); 1] = [("length", 1)];
 
 // Checks names, mutability, `return` placement, and calls.
 // All errors found are returned, sorted by position.
@@ -12,6 +16,21 @@ pub fn analyze(program: &Program) -> Result<(), Vec<SemanticError>> {
         errors: Vec::new(),
         function_depth: 0,
     };
+
+    resolver.scopes.push(false);
+
+    for (name, arity) in BUILTIN_FUNCTIONS {
+        let symbol = Symbol {
+            kind: SymbolKind::Function { arity },
+            span: Span::empty(Position {
+                offset: 0,
+                line: 1,
+                column: 1,
+            }),
+        };
+
+        let _ = resolver.scopes.declare(name, symbol);
+    }
 
     resolver.scopes.push(false);
     resolver.visit_statements(&program.statements);
@@ -99,6 +118,11 @@ impl Resolver {
             }
             Statement::Assignment(node) => {
                 self.visit_assignment(node);
+
+                for index in &node.indices {
+                    self.visit_expression(index);
+                }
+
                 self.visit_expression(&node.value);
             }
             Statement::FunctionDefinition(node) => self.visit_function(node),
@@ -226,6 +250,10 @@ impl Resolver {
                 self.visit_expression(&node.right);
             }
             Expression::Call(node) => self.visit_call(node),
+            Expression::Index(node) => {
+                self.visit_expression(&node.target);
+                self.visit_expression(&node.index);
+            }
             Expression::Grouping(node) => self.visit_expression(&node.expression),
             Expression::Range(node) => {
                 self.visit_expression(&node.start);

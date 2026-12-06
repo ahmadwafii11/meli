@@ -6,6 +6,7 @@ use crate::span::Span;
 pub enum RuntimeErrorKind {
     IntegerOverflow,
     DivisionByZero,
+    IndexOutOfBounds { index: i32, length: usize },
     StackOverflow { limit: usize },
     UninitializedName { name: String }, // A name was used before the statement that defines it has run.
     OutputFailed { message: String },
@@ -29,6 +30,10 @@ impl fmt::Display for RuntimeErrorKind {
         match self {
             RuntimeErrorKind::IntegerOverflow => write!(f, "integer overflow"),
             RuntimeErrorKind::DivisionByZero => write!(f, "division by zero"),
+            RuntimeErrorKind::IndexOutOfBounds { index, length } => write!(
+                f,
+                "index {index} is out of bounds for an array of length {length}"
+            ),
             RuntimeErrorKind::StackOverflow { limit } => write!(
                 f,
                 "too many nested function calls (the limit is {limit}); is a function calling itself forever?"

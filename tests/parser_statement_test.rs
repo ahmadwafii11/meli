@@ -52,17 +52,56 @@ fn test_declaration_with_complex_value() {
 }
 
 #[test]
-fn test_indexing_is_not_part_of_v0_1_0() {
-    assert!(matches!(
-        err_kind("let y be xs[0]\n"),
-        ParseErrorKind::MissingNewline { .. }
-    ));
+fn test_indexing_in_a_declaration() {
+    assert_eq!(tree("let y be xs[0]\n"), "(let y (index xs 0))");
 }
 
 #[test]
 fn test_simple_statements_without_final_newline() {
     assert_eq!(tree("show x"), "(show x)");
     assert_eq!(tree("let a be 1"), "(let a 1)");
+}
+
+#[test]
+fn test_assignment_to_an_element() {
+    assert_eq!(tree("set xs[1] to 5\n"), "(set xs[1] 5)");
+    assert_eq!(tree("set m[0][1] to 2.0\n"), "(set m[0][1] 2.0)");
+    assert_eq!(
+        tree("set xs[i + 1] to xs[i] * 2\n"),
+        "(set xs[(+ i 1)] (* (index xs i) 2))"
+    );
+}
+
+#[test]
+fn test_assignment_to_an_element_errors() {
+    assert!(matches!(
+        err_kind("set xs[1 to 5\n"),
+        ParseErrorKind::MissingClosingDelimiter { expected: "]", .. }
+    ));
+    assert!(matches!(
+        err_kind("set xs[] to 5\n"),
+        ParseErrorKind::MissingExpression { .. }
+    ));
+    assert!(matches!(
+        err_kind("set xs[0]\n"),
+        ParseErrorKind::UnexpectedToken { .. }
+    ));
+    // Only a name can be indexed on the left of `set`.
+    assert!(matches!(
+        err_kind("set f(1)[0] to 5\n"),
+        ParseErrorKind::UnexpectedToken { .. }
+    ));
+}
+
+#[test]
+fn test_assignment_indices_are_kept_in_the_tree() {
+    let program = parse("set m[0][1] to 2\n").unwrap();
+    let Statement::Assignment(a) = &program.statements[0] else {
+        panic!()
+    };
+
+    assert_eq!(a.target.name, "m");
+    assert_eq!(a.indices.len(), 2);
 }
 
 #[test]

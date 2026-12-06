@@ -16,6 +16,12 @@ pub enum Binding<'a> {
         scope: Weak<Scope<'a>>,
     },
     Module,
+    Builtin(BuiltinFunction),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum BuiltinFunction {
+    Length,
 }
 
 // A run-time scope. 
@@ -47,6 +53,16 @@ impl<'a> Scope<'a> {
         }
 
         self.parent.as_ref()?.get(name)
+    }
+
+    // Gives `change` the stored value of a variable so it can be changed in place.
+    // Returns None if there is no such variable.
+    pub fn update<R>(&self, name: &str, change: impl FnOnce(&mut Value) -> R) -> Option<R> {
+        if let Some(Binding::Value(value)) = self.bindings.borrow_mut().get_mut(name) {
+            return Some(change(value));
+        }
+
+        self.parent.as_ref()?.update(name, change)
     }
 
     // Changes the value of an existing variable. 

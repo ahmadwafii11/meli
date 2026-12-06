@@ -1,0 +1,19 @@
+# Arrays: sum, then sort wiht bubble sort
+define function sum(xs: Array[i32, 5]) returns i32:
+    var total be 0
+    repeat for each x in xs:
+        set total to total + x
+    return total
+
+var numbers: Array[i32, 5] be [5, 2, 9, 1, 7]
+show numbers
+show sum(numbers)
+
+repeat for each pass in 0..length(numbers) - 1:
+    repeat for each i in 0..length(numbers) - 1 - pass:
+        when numbers[i] is greater than numbers[i + 1]:
+            let temp be numbers[i]
+            set numbers[i] to numbers[i + 1]
+            set numbers[i + 1] to temp
+
+show numbers

@@ -53,6 +53,31 @@ pub enum SemanticErrorKind {
     UnsupportedFeature {
         feature: &'static str,
     },
+    // `Array[...]` written with the wrong arguments.
+    InvalidTypeArguments {
+        name: String,
+        expected: &'static str,
+    },
+    InvalidArrayLength,
+    EmptyArrayLiteral,
+    // An array of ranges, which are not stored.
+    InvalidElementType {
+        found: Type,
+    },
+    NotIndexable {
+        found: Type,
+    },
+    IndexNotInteger {
+        found: Type,
+    },
+    // A literal index that is certainly outside the array.
+    ConstantIndexOutOfBounds {
+        index: i64,
+        length: usize,
+    },
+    ExpectedArray {
+        found: Type,
+    },
     InvalidOperandType {
         operator: &'static str,
         found: Type,
@@ -149,7 +174,7 @@ impl fmt::Display for SemanticErrorKind {
             ),
             SemanticErrorKind::TypeMismatch { expected, found } => {
                 write!(f, "expected {expected}, found {found}")?;
-                no_implicit_conversion_note(f, *expected, *found)
+                no_implicit_conversion_note(f, expected, found)
             }
             SemanticErrorKind::UnknownType { name } => write!(f, "unknown type `{name}`"),
             SemanticErrorKind::UnsupportedType { name } => {
@@ -157,6 +182,32 @@ impl fmt::Display for SemanticErrorKind {
             }
             SemanticErrorKind::UnsupportedFeature { feature } => {
                 write!(f, "{feature} is not supported yet")
+            }
+            SemanticErrorKind::InvalidTypeArguments { name, expected } => {
+                write!(f, "`{name}` needs {expected}")
+            }
+            SemanticErrorKind::InvalidArrayLength => {
+                write!(f, "an array length must be between 1 and 2147483647")
+            }
+            SemanticErrorKind::EmptyArrayLiteral => write!(
+                f,
+                "an empty array is not supported; an array needs at least one element"
+            ),
+            SemanticErrorKind::InvalidElementType { found } => {
+                write!(f, "cannot store {found} in an array")
+            }
+            SemanticErrorKind::NotIndexable { found } => {
+                write!(f, "cannot index {found}; only arrays can be indexed")
+            }
+            SemanticErrorKind::IndexNotInteger { found } => {
+                write!(f, "an index must be i32, found {found}")
+            }
+            SemanticErrorKind::ConstantIndexOutOfBounds { index, length } => write!(
+                f,
+                "index {index} is out of bounds for an array of length {length}"
+            ),
+            SemanticErrorKind::ExpectedArray { found } => {
+                write!(f, "expected an array, found {found}")
             }
             SemanticErrorKind::InvalidOperandType { operator, found } => {
                 write!(f, "operator `{operator}` cannot be applied to {found}")
@@ -170,13 +221,13 @@ impl fmt::Display for SemanticErrorKind {
                     f,
                     "operator `{operator}` cannot be applied to {left} and {right}"
                 )?;
-                no_implicit_conversion_note(f, *left, *right)
+                no_implicit_conversion_note(f, left, right)
             }
             SemanticErrorKind::ConditionNotBool { found } => {
                 write!(f, "a condition must be bool, found {found}")
             }
             SemanticErrorKind::NotIterable { found } => {
-                write!(f, "cannot repeat over {found}; use a range such as `0..10`")
+                write!(f, "cannot repeat over {found}; use a range such as `0..10` or an array")
             }
             SemanticErrorKind::RangeBoundNotInteger { found } => {
                 write!(f, "range bounds must be i32, found {found}")
@@ -191,11 +242,11 @@ impl fmt::Display for SemanticErrorKind {
                     f,
                     "argument {position} of `{function}` should be {expected}, found {found}"
                 )?;
-                no_implicit_conversion_note(f, *expected, *found)
+                no_implicit_conversion_note(f, expected, found)
             }
             SemanticErrorKind::ReturnTypeMismatch { expected, found } => {
                 write!(f, "function should return {expected}, found {found}")?;
-                no_implicit_conversion_note(f, *expected, *found)
+                no_implicit_conversion_note(f, expected, found)
             }
             SemanticErrorKind::ReturnValueInVoidFunction => write!(
                 f,
@@ -242,7 +293,7 @@ impl fmt::Display for SemanticError {
 impl std::error::Error for SemanticError {}
 
 // i32 and f32 never convert to each other, so say so when they are confused.
-fn no_implicit_conversion_note(f: &mut fmt::Formatter<'_>, a: Type, b: Type) -> fmt::Result {
+fn no_implicit_conversion_note(f: &mut fmt::Formatter<'_>, a: &Type, b: &Type) -> fmt::Result {
     if matches!((a, b), (Type::I32, Type::F32) | (Type::F32, Type::I32)) {
         write!(f, " (there is no implicit conversion between i32 and f32)")
     } else {

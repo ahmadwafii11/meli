@@ -512,3 +512,101 @@ repeat for each epoch in 0..EPOCHS:
         show loss
 ");
 }
+
+// ----------------------------------------------------------
+// Arrays and `length`
+// ----------------------------------------------------------
+
+#[test]
+fn test_index_expression_names_are_checked() {
+    assert_eq!(kinds("show xs[0]\n"), vec![undefined("xs")]);
+    assert_eq!(kinds("let xs be [1]\nshow xs[i]\n"), vec![undefined("i")]);
+    assert_eq!(kinds("show a[b]\n"), vec![undefined("a"), undefined("b")]);
+}
+
+#[test]
+fn test_assigning_to_an_element_needs_var() {
+    ok("var xs be [1, 2]\nset xs[0] to 5\n");
+    assert_eq!(
+        kinds("let xs be [1, 2]\nset xs[0] to 5\n"),
+        vec![SemanticErrorKind::AssignToImmutable {
+            name: "xs".to_string()
+        }]
+    );
+    assert_eq!(
+        kinds("define XS as [1, 2]\nset XS[0] to 5\n"),
+        vec![SemanticErrorKind::AssignToConstant {
+            name: "XS".to_string()
+        }]
+    );
+}
+
+#[test]
+fn test_a_parameter_array_cannot_be_changed() {
+    assert_eq!(
+        kinds("define function f(xs: Array[i32, 2]):\n    set xs[0] to 1\n"),
+        vec![SemanticErrorKind::AssignToImmutable {
+            name: "xs".to_string()
+        }]
+    );
+}
+
+#[test]
+fn test_element_assignment_checks_every_name() {
+    assert_eq!(
+        kinds("var xs be [1]\nset xs[i] to j\n"),
+        vec![undefined("i"), undefined("j")]
+    );
+    assert_eq!(kinds("set ys[0] to 1\n"), vec![undefined("ys")]);
+}
+
+#[test]
+fn test_function_cannot_change_a_global_array() {
+    assert!(matches!(
+        kinds("var xs be [1]\ndefine function f():\n    set xs[0] to 2\n")[..],
+        [SemanticErrorKind::OuterVariableInFunction { .. }]
+    ));
+}
+
+#[test]
+fn test_length_is_always_available() {
+    ok("let xs be [1, 2]\nshow length(xs)\n");
+    ok("define function f() returns i32:\n    return length([1])\n");
+}
+
+#[test]
+fn test_length_checks_its_argument_count() {
+    for call in ["length()", "length([1], [2])"] {
+        let errors = kinds(&format!("show {call}\n"));
+
+        assert!(
+            matches!(
+                &errors[..],
+                [SemanticErrorKind::WrongArgumentCount { name, expected: 1, .. }] if name == "length"
+            ),
+            "call: {call}"
+        );
+    }
+}
+
+#[test]
+fn test_a_program_may_hide_length() {
+    ok("define function length(a: i32) returns i32:\n    return a\nshow length(1)\n");
+    ok("let length be 3\nshow length\n");
+    assert_eq!(
+        kinds("let length be 3\nshow length(1)\n"),
+        vec![SemanticErrorKind::NotCallable {
+            name: "length".to_string()
+        }]
+    );
+}
+
+#[test]
+fn test_assigning_to_length_is_an_error() {
+    assert_eq!(
+        kinds("set length to 3\n"),
+        vec![SemanticErrorKind::AssignToNonVariable {
+            name: "length".to_string()
+        }]
+    );
+}
