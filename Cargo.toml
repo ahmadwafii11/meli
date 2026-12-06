@@ -2,8 +2,11 @@
 name = "melilang"
 version = "0.1.0"
 edition = "2024"
-description = "MeliLang programming language compiler"
+description = "MeliLang: a small programming language with controlled natural-language syntax, aimed at machine learning"
 license = "Apache-2.0"
+readme = "README.md"
+keywords = ["programming-language", "interpreter", "machine-learning"]
+categories = ["compilers"]
 
 [lib]
 name = "melilang"

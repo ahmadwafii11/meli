@@ -1,2 +1,707 @@
-# meli
-just an individual programming language project
+# MeliLang
+
+MeliLang adalah bahasa pemrograman baru dengan sintaks *controlled natural language*
+(kata-kata biasa seperti `let`, `be`, `when`, `is greater than`) dan fokus pada
+machine learning. Compiler dan interpreter-nya ditulis dengan Rust. File sumber
+memakai ekstensi `.mlg`.
+
+> Status: v0.1.0, dalam pengembangan. Program dijalankan oleh interpreter
+> tree-walking. Belum ada input pengguna, operasi file, atau `stdlib`.
+
+```text
+show "Hello, MeliLang!"
+```
+
+## Memulai
+
+Butuh Rust (edisi 2024, versi stable terbaru).
+
+```bash
+git clone <url-repo-ini>
+cd meli
+cargo build
+
+# jalankan sebuah program
+cargo run -- run examples/hello.mlg
+
+# hanya periksa nama dan tipe, tanpa menjalankan
+cargo run -- check examples/hello.mlg
+```
+
+Setelah `cargo build`, binary-nya ada di `target/debug/meli`.
+
+| Perintah | Fungsi |
+|---|---|
+| `meli run <file.mlg>` | memeriksa lalu menjalankan program |
+| `meli check <file.mlg>` | memeriksa tanpa menjalankan |
+| `meli --help`, `meli --version` | bantuan dan versi |
+
+Kode keluar: `0` berhasil, `1` error kompilasi atau file tidak terbaca,
+`2` error saat berjalan, `64` salah pemakaian perintah.
+
+## Sekilas bahasa
+
+```text
+# Variabel dan konstanta
+let name be "Meli"
+var count: i32 be 0
+define LEARNING_RATE as 0.01
+
+set count to count + 1
+show count
+
+# Fungsi
+define function square(x: i32) returns i32:
+    return x * x
+
+show square(7)
+
+# Alur kontrol
+repeat for each i in 1..4:
+    when i % 2 is equal to 0 and i is greater than 1:
+        show "even"
+    otherwise when i is equal to 1:
+        show "one"
+    otherwise:
+        show "odd"
+
+repeat while count is less than 3:
+    set count to count + 1
+
+# Array: satu dimensi, panjang menjadi bagian tipe
+var xs: Array[i32, 3] be [3, 1, 2]
+set xs[0] to 9
+show xs
+show length(xs)
+
+# Tensor: bentuk (shape) diperiksa sebelum program berjalan
+let a: Tensor[f32, 2, 2] be [[1.0, 2.0], [3.0, 4.0]]
+let b: Tensor[f32, 2, 2] be [[0.0, 1.0], [1.0, 0.0]]
+show a @ b
+show a * 2.0 + b
+```
+
+Poin utama:
+
+- **Tipe:** `i32`, `f32`, `bool`, `String`, `char`, `Array[T, N]`, dan `Tensor[f32, d1, d2, ...]`.
+  Tidak ada konversi implisit antara `i32` dan `f32` (`1 + 1.0` adalah error).
+- **Variabel:** `let` tidak bisa diubah, `var` bisa diubah dengan `set`, `define` untuk konstanta.
+- **Blok** dibentuk dengan titik dua dan indentasi (spasi atau tab, tidak boleh dicampur).
+- **Array dan tensor** punya semantik nilai: `let b be a` menyalin. Indeks mulai dari 0 dan
+  indeks di luar batas adalah error.
+- **Tensor** mendukung `+ - * /` elementwise (dengan tensor lain ber-shape sama atau dengan `f32`)
+  dan `@` untuk perkalian matriks. `a @ a` pada tensor 2x3 ditolak saat kompilasi.
+- **Error** ditampilkan dengan kutipan baris dan penanda posisi, dan semua error sintaks
+  dilaporkan sekaligus (maksimal 20):
+
+```text
+error: expected f32, found i32 (there is no implicit conversion between i32 and f32)
+ --> main.mlg:3:15
+  |
+3 | let x: f32 be 1
+  |               ^
+
+found 1 error in main.mlg
+```
+
+Perbandingan sintaks dengan Python, JavaScript, Rust, dan Go ada di bagian [MeliLang dibandingkan bahasa lain](#melilang-dibandingkan-bahasa-lain).
+
+Contoh lengkap ada di folder [`examples/`](examples): `hello`, `factorial`, `fizzbuzz`,
+`arrays` (bubble sort), `tensors` (satu lapisan linear), dan `training` (gradient descent).
+
+## MeliLang dibandingkan bahasa lain
+
+Bagian ini menunjukkan cara menulis hal-hal dasar di MeliLang, berdampingan dengan
+Python, JavaScript, Rust, dan Go. Semua kode MeliLang di bawah sudah dijalankan dengan `meli`.
+Di MeliLang satu baris adalah satu pernyataan, tidak ada titik koma, dan blok dibuka dengan
+titik dua lalu indentasi.
+
+### Hello World
+
+**MeliLang**
+```text
+show "Hello, World!"
+```
+
+**Python**
+```python
+print("Hello, World!")
+```
+
+**JavaScript**
+```javascript
+console.log("Hello, World!");
+```
+
+**Rust**
+```rust
+fn main() {
+    println!("Hello, World!");
+}
+```
+
+**Go**
+```go
+package main
+
+import "fmt"
+
+func main() {
+    fmt.Println("Hello, World!")
+}
+```
+
+MeliLang tidak butuh fungsi `main`. Pernyataan tingkat atas berjalan dari atas ke bawah,
+seperti skrip Python. `show` adalah pernyataan, bukan fungsi. Tulis `show x`; `show(x)` kebetulan juga jalan, tetapi tanda kurungnya hanya pengelompokan ekspresi.
+
+### Variabel dan konstanta
+
+**MeliLang**
+```text
+let name be "Meli"       # tidak bisa diubah
+var score be 0           # bisa diubah
+set score to score + 10  # mengubah var memakai `set`
+define PI as 3.14159     # konstanta
+let age: i32 be 20       # dengan tipe tertulis
+```
+
+**Python**
+```python
+name = "Meli"
+score = 0
+score = score + 10
+PI = 3.14159        # konstanta hanya berupa kesepakatan penamaan
+age: int = 20
+```
+
+**JavaScript**
+```javascript
+const name = "Meli";
+let score = 0;
+score = score + 10;
+const PI = 3.14159;
+```
+
+**Rust**
+```rust
+let name = "Meli";
+let mut score = 0;
+score = score + 10;
+const PI: f64 = 3.14159;
+let age: i32 = 20;
+```
+
+**Go**
+```go
+name := "Meli"
+score := 0
+score = score + 10
+const PI = 3.14159
+var age int32 = 20
+```
+
+Perbedaan utama: mengubah nilai selalu memakai kata `set`, sedangkan `=` tidak dipakai sama sekali.
+Seperti Rust, variabel tidak bisa diubah kecuali dideklarasikan dengan `var`. Mencoba `set` pada
+`let` adalah error saat kompilasi.
+
+### Aritmetika
+
+**MeliLang**
+```text
+let a be 10
+let b be 3
+show a + b        # 13
+show a - b        # 7
+show a * b        # 30
+show a / b        # 3     (i32 dibagi i32 menghasilkan i32)
+show a % b        # 1
+show 10.0 / 4.0  # 2.5
+show -a           # -10
+```
+
+**Python**
+```python
+a = 10
+b = 3
+print(a + b)       # 13
+print(a / b)       # 3.3333333333333335  (/ selalu menghasilkan float)
+print(a // b)      # 3
+print(a % b)       # 1
+print(10.0 / 4.0)  # 2.5
+```
+
+**JavaScript**
+```javascript
+const a = 10, b = 3;
+console.log(a + b);              // 13
+console.log(a / b);              // 3.3333333333333335
+console.log(Math.floor(a / b));  // 3
+console.log(a % b);              // 1
+```
+
+**Rust**
+```rust
+let (a, b) = (10, 3);
+println!("{}", a / b);        // 3   (pembagian bilangan bulat)
+println!("{}", a % b);        // 1
+println!("{}", 10.0 / 4.0);   // 2.5
+```
+
+**Go**
+```go
+a, b := 10, 3
+fmt.Println(a / b)         // 3
+fmt.Println(a % b)         // 1
+fmt.Println(10.0 / 4.0)    // 2.5
+```
+
+Perilaku aritmetika MeliLang mengikuti Rust dan Go, bukan Python atau JavaScript:
+
+- `i32 / i32` menghasilkan `i32` (dibulatkan ke nol), bukan `f32`.
+- `i32` dan `f32` tidak pernah dicampur otomatis. `1 + 1.0` adalah error saat kompilasi; tulis `1.0 + 1.0`.
+- Overflow `i32` dan pembagian bilangan bulat dengan nol adalah error saat berjalan, bukan hasil yang membungkus atau `inf`.
+  Pada `f32`, hasilnya mengikuti IEEE (`1.0 / 0.0` adalah `inf`).
+
+### Perbandingan dan logika
+
+MeliLang memakai kata, bukan simbol. Menulis `x > 1` adalah error (`unexpected character '>'`).
+
+**MeliLang**
+```text
+let x be 7
+show x is greater than 5 and x is less than 10   # true
+show not (x is equal to 7)                       # false
+show x is not equal to 3                         # true
+show x is at least 7                             # true  (>=)
+show x is at most 6                              # false (<=)
+```
+
+| Arti | MeliLang | Python | JavaScript | Rust | Go |
+|---|---|---|---|---|---|
+| sama dengan | `is equal to` | `==` | `===` | `==` | `==` |
+| tidak sama | `is not equal to` | `!=` | `!==` | `!=` | `!=` |
+| lebih besar | `is greater than` | `>` | `>` | `>` | `>` |
+| lebih kecil | `is less than` | `<` | `<` | `<` | `<` |
+| lebih besar atau sama | `is at least` | `>=` | `>=` | `>=` | `>=` |
+| lebih kecil atau sama | `is at most` | `<=` | `<=` | `<=` | `<=` |
+| dan, atau, bukan | `and`, `or`, `not` | `and`, `or`, `not` | `&&`, `\|\|`, `!` | `&&`, `\|\|`, `!` | `&&`, `\|\|`, `!` |
+
+Perbandingan tidak boleh dirantai: `1 is less than x is less than 10` adalah error, berbeda
+dengan Python (`1 < x < 10`). Tulis dua perbandingan dan hubungkan dengan `and`.
+
+### Kondisi (if-else-elif)
+
+**MeliLang**
+```text
+let x be 7
+
+when x is greater than 10:
+    show "big"
+otherwise when x is greater than 5:
+    show "medium"
+otherwise:
+    show "small"
+```
+
+**Python**
+```python
+if x > 10:
+    print("big")
+elif x > 5:
+    print("medium")
+else:
+    print("small")
+```
+
+**JavaScript**
+```javascript
+if (x > 10) {
+  console.log("big");
+} else if (x > 5) {
+  console.log("medium");
+} else {
+  console.log("small");
+}
+```
+
+**Rust**
+```rust
+if x > 10 {
+    println!("big");
+} else if x > 5 {
+    println!("medium");
+} else {
+    println!("small");
+}
+```
+
+**Go**
+```go
+if x > 10 {
+    fmt.Println("big")
+} else if x > 5 {
+    fmt.Println("medium")
+} else {
+    fmt.Println("small")
+}
+```
+
+`when` setara `if`, `otherwise when` setara `else if`, dan `otherwise` setara `else`.
+Kondisinya harus bertipe `bool`; angka tidak bisa dipakai sebagai kondisi (`when 1:` adalah error).
+
+### Perulangan `for`
+
+**MeliLang**
+```text
+repeat for each i in 0..3:
+    show i               # 0, 1, 2
+
+let fruits: Array[String, 3] be ["apple", "banana", "cherry"]
+repeat for each fruit in fruits:
+    show fruit
+```
+
+**Python**
+```python
+for i in range(3):
+    print(i)
+
+for fruit in ["apple", "banana", "cherry"]:
+    print(fruit)
+```
+
+**JavaScript**
+```javascript
+for (let i = 0; i < 3; i++) {
+  console.log(i);
+}
+
+for (const fruit of ["apple", "banana", "cherry"]) {
+  console.log(fruit);
+}
+```
+
+**Rust**
+```rust
+for i in 0..3 {
+    println!("{}", i);
+}
+
+for fruit in ["apple", "banana", "cherry"] {
+    println!("{}", fruit);
+}
+```
+
+**Go**
+```go
+for i := 0; i < 3; i++ {
+    fmt.Println(i)
+}
+
+for _, fruit := range []string{"apple", "banana", "cherry"} {
+    fmt.Println(fruit)
+}
+```
+
+Rentang `a..b` sudah mencakup `a` dan tidak mencakup `b`, sama seperti `0..3` di Rust dan
+`range(0, 3)` di Python. Tidak ada `for` gaya C dengan tiga bagian.
+
+### Perulangan `while`
+
+**MeliLang**
+```text
+var n be 3
+repeat while n is greater than 0:
+    show n               # 3, 2, 1
+    set n to n - 1
+```
+
+**Python**
+```python
+n = 3
+while n > 0:
+    print(n)
+    n = n - 1
+```
+
+**JavaScript**
+```javascript
+let n = 3;
+while (n > 0) {
+  console.log(n);
+  n = n - 1;
+}
+```
+
+**Rust**
+```rust
+let mut n = 3;
+while n > 0 {
+    println!("{}", n);
+    n = n - 1;
+}
+```
+
+**Go**
+```go
+n := 3
+for n > 0 {
+    fmt.Println(n)
+    n = n - 1
+}
+```
+
+**`while true`.** MeliLang belum punya `break` dan `continue`, jadi pola `while True: ... break`
+tidak bisa dipakai. Gunakan variabel penanda sebagai kondisi:
+
+**MeliLang**
+```text
+var running be true
+var tries be 0
+
+repeat while running:
+    set tries to tries + 1
+    when tries is equal to 3:
+        set running to false
+
+show tries               # 3
+```
+
+**Python**
+```python
+tries = 0
+while True:
+    tries += 1
+    if tries == 3:
+        break
+```
+
+Di dalam fungsi, `return` juga menghentikan perulangan.
+
+### Fungsi (function)
+
+**MeliLang**
+```text
+define function add(a: i32, b: i32) returns i32:
+    return a + b
+
+define function greet(who: String):
+    show who
+
+show add(2, 3)           # 5
+greet("Meli")            # Meli
+```
+
+**Python**
+```python
+def add(a: int, b: int) -> int:
+    return a + b
+
+def greet(who: str):
+    print(who)
+```
+
+**JavaScript**
+```javascript
+function add(a, b) {
+  return a + b;
+}
+
+function greet(who) {
+  console.log(who);
+}
+```
+
+**Rust**
+```rust
+fn add(a: i32, b: i32) -> i32 {
+    a + b
+}
+
+fn greet(who: &str) {
+    println!("{}", who);
+}
+```
+
+**Go**
+```go
+func add(a, b int32) int32 {
+    return a + b
+}
+
+func greet(who string) {
+    fmt.Println(who)
+}
+```
+
+- Tipe parameter wajib ditulis, seperti Rust dan Go. Tipe hasil ditulis setelah `returns`;
+  tanpa `returns`, fungsi tidak mengembalikan nilai.
+- Fungsi bisa dipanggil sebelum definisinya di file yang sama.
+- Fungsi hanya melihat konstanta (`define`), fungsi lain, dan modul dari luar. Variabel `let`
+  atau `var` dari luar tidak terlihat di dalam fungsi, berbeda dengan Python dan JavaScript.
+  Kirim nilainya sebagai argumen.
+- Rekursi dibatasi 1000 panggilan bersarang, lalu menjadi error yang jelas, bukan crash.
+
+### Array
+
+**MeliLang**
+```text
+var nums: Array[i32, 3] be [1, 2, 3]
+set nums[0] to 10
+show nums[0]             # 10
+show length(nums)        # 3
+show nums                # [10, 2, 3]
+
+var copy be nums         # menyalin seluruh array
+set copy[1] to 99
+show nums                # [10, 2, 3]  (tidak berubah)
+```
+
+**Python**
+```python
+nums = [1, 2, 3]
+nums[0] = 10
+print(len(nums))
+copy = nums              # BUKAN salinan: keduanya menunjuk list yang sama
+copy[1] = 99
+print(nums)              # [10, 99, 3]
+```
+
+**JavaScript**
+```javascript
+let nums = [1, 2, 3];
+nums[0] = 10;
+console.log(nums.length);
+let copy = nums;         // juga bukan salinan
+```
+
+**Rust**
+```rust
+let mut nums: [i32; 3] = [1, 2, 3];
+nums[0] = 10;
+println!("{}", nums.len());
+let mut copy = nums;     // array disalin
+copy[1] = 99;
+```
+
+**Go**
+```go
+nums := [3]int32{1, 2, 3}
+nums[0] = 10
+fmt.Println(len(nums))
+copy := nums             // array disalin
+```
+
+`Array[T, N]` paling mirip array `[T; N]` di Rust atau `[N]T` di Go: panjangnya tetap dan menjadi
+bagian dari tipe, jadi `Array[i32, 3]` dan `Array[i32, 4]` adalah tipe yang berbeda. Berbeda dari
+list Python dan array JavaScript, tidak ada `append`, dan menyalin (`let b be a`, atau mengirim ke
+fungsi) tidak pernah berbagi data. Indeks mulai dari 0 dan di luar batas adalah error
+(saat kompilasi bila indeksnya angka tertulis, selain itu saat berjalan).
+
+### Tensor dan perkalian matriks
+
+Ini bagian yang tidak ada di bahasa lain di atas. Bentuk (shape) tensor adalah bagian dari tipe,
+sehingga kesalahan bentuk ditemukan sebelum program berjalan.
+
+**MeliLang**
+```text
+let m: Tensor[f32, 2, 2] be [[1.0, 2.0], [3.0, 4.0]]
+let v: Tensor[f32, 2, 1] be [[1.0], [1.0]]
+
+show m @ v               # [[3.0], [7.0]]
+show m * 2.0             # [[2.0, 4.0], [6.0, 8.0]]
+```
+
+**Python (NumPy)**
+```python
+import numpy as np
+
+m = np.array([[1.0, 2.0], [3.0, 4.0]])
+v = np.array([[1.0], [1.0]])
+
+print(m @ v)
+print(m * 2.0)
+```
+
+Jika bentuknya tidak cocok, NumPy baru gagal saat baris itu dijalankan (`ValueError`), mungkin
+setelah berjam-jam pelatihan. MeliLang menolaknya sebelum program mulai:
+
+```text
+error: cannot multiply Tensor[f32, 2, 2] by Tensor[f32, 3, 1]: the inner dimensions 2 and 3 differ
+```
+
+Python, JavaScript, Rust, dan Go tidak punya tipe tensor bawaan. Rust dan Go memakai library
+eksternal, dan bentuknya baru dicek saat berjalan.
+
+### Ringkasan perbedaan
+
+| | MeliLang | Python | JavaScript | Rust | Go |
+|---|---|---|---|---|---|
+| Blok | titik dua dan indentasi | titik dua dan indentasi | `{ }` | `{ }` | `{ }` |
+| Akhir pernyataan | baris baru | baris baru | `;` (opsional) | `;` | baris baru |
+| Tipe | statis, parameter wajib bertipe | dinamis | dinamis | statis | statis |
+| Ubah variabel | `set x to ...` | `x = ...` | `x = ...` | `x = ...` | `x = ...` |
+| Tidak bisa diubah | `let`, `define` | tidak ada | `const` | default | `const` |
+| Cetak | `show x` | `print(x)` | `console.log(x)` | `println!` | `fmt.Println` |
+| `i32` dengan `f32` | error | otomatis | otomatis | error | error |
+| `10 / 3` | `3` | `3.333...` | `3.333...` | `3` | `3` |
+| Perbandingan | kata (`is equal to`) | simbol | simbol | simbol | simbol |
+| Array | tetap, ukuran di tipe, disalin | list dinamis, dibagi | dinamis, dibagi | `[T; N]`, disalin | `[N]T`, disalin |
+| Perkalian matriks | `@`, bentuk dicek di kompilasi | `@` (NumPy), dicek saat jalan | tidak ada | library | library |
+| Titik masuk | tidak ada `main` | tidak ada `main` | tidak ada `main` | `fn main` | `func main` |
+
+### Yang belum terdapat di MeliLang
+
+- `break` dan `continue`.
+- Menggabungkan string (`"a" + "b"`) dan interpolasi string.
+- Input dari pengguna dan operasi file.
+- Array berukuran dinamis (`append`), array kosong, dan tipe `List`, `Option`, `Result`.
+- Konversi tipe eksplisit antara `i32` dan `f32`.
+- Fungsi sebagai nilai, closure, struct, dan modul bawaan. Baris `use ml` hanya mencatat nama modul.
+
+## Cara kerja
+
+```text
+source → lexer → parser → name resolution → type checker → interpreter
+```
+
+| Folder | Isi |
+|---|---|
+| `src/lexer` | scanner: karakter menjadi token, termasuk indentasi |
+| `src/parser` | token menjadi AST, dengan pemulihan error per statement |
+| `src/ast` | definisi AST |
+| `src/semantic` | name resolution, mutability, dan type checker (termasuk shape tensor) |
+| `src/interpreter` | interpreter tree-walking |
+| `src/diagnostic.rs`, `src/cli.rs`, `src/driver.rs` | pesan error, perintah `meli`, dan alur kompilasi |
+| `tests/` | tes integrasi untuk setiap tahap |
+| `examples/` | program contoh `.mlg` |
+| `docs/` | spesifikasi bahasa, sintaks formal, struktur AST, analisis semantik, runtime dan CLI |
+
+## Pengembangan
+
+```bash
+cargo fmt
+cargo clippy --all-targets -- -D warnings
+cargo test
+```
+
+CI (GitHub Actions) menjalankan ketiganya, lalu menjalankan semua program di `examples/`.
+
+## Status tahap
+
+| Tahap | Isi | Status |
+|---|---|---|
+| 1-2 | lexer | selesai |
+| 3 | parser dan AST | selesai |
+| 4 | name resolution dan mutability | selesai |
+| 5 | type checker dasar | selesai |
+| 6 | CLI, diagnostik, interpreter | selesai |
+| 7 | array | selesai |
+| 8 | tensor dan `@` | selesai |
+| 9 | pemulihan error di parser | selesai |
+| 10 | README, CI, rapi-rapi | selesai |
+| 11 | fungsi bawaan ML (`zeros`, `ones`, `transpose`, `sum`, `relu`, `exp`) | tahap berikutnya |
+
+## Lisensi
+
+[Apache-2.0](LICENSE)
