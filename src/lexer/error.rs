@@ -30,34 +30,32 @@ impl LexerError {
     }
 }
 
-impl std::fmt::Display for LexerError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let message = match &self.kind {
+impl LexerError {
+    // The description of the error, without its position.
+    pub fn message(&self) -> String {
+        match &self.kind {
             LexerErrorKind::UnexpectedCharacter { character } => {
                 format!("unexpected character '{}'", character)
             }
-
             LexerErrorKind::UnterminatedString => "unterminated string literal".to_string(),
-
             LexerErrorKind::UnterminatedCharacter => "unterminated character literal".to_string(),
-
             LexerErrorKind::InvalidCharacterLiteral => "invalid character literal".to_string(),
-
             LexerErrorKind::InvalidNumber => "invalid numeric literal".to_string(),
-
-            LexerErrorKind::InvalidEscapeSequence { sequence } => {
-                format!("invalid escape sequence '{}'", sequence)
-            }
-
+            LexerErrorKind::InvalidEscapeSequence { sequence } => {format!("invalid escape sequence '{}'", sequence) }
             LexerErrorKind::InvalidIndentation => "invalid indentation level".to_string(),
-
             LexerErrorKind::MixedIndentation => "mixed tabs and spaces in indentation".to_string(),
-        };
+        }
+    }
+}
 
+impl std::fmt::Display for LexerError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
             "{} at line {}, column {}",
-            message, self.span.start.line, self.span.start.column
+            self.message(),
+            self.span.start.line,
+            self.span.start.column
         )
     }
 }
