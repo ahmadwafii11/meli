@@ -7,6 +7,7 @@ pub enum Expression {
     Unary(UnaryExpression),
     Binary(BinaryExpression),
     Call(FunctionCall),
+    Index(IndexExpression),
     Grouping(GroupingExpression),
     Range(RangeExpression),
     Array(ArrayExpression),
@@ -20,6 +21,7 @@ impl Expression {
             Expression::Unary(node) => node.span,
             Expression::Binary(node) => node.span,
             Expression::Call(node) => node.span,
+            Expression::Index(node) => node.span,
             Expression::Grouping(node) => node.span,
             Expression::Range(node) => node.span,
             Expression::Array(node) => node.span,
@@ -92,6 +94,14 @@ pub struct BinaryExpression {
 pub struct FunctionCall {
     pub callee: Box<Expression>,
     pub arguments: Vec<Expression>,
+    pub span: Span,
+}
+
+// `xs[i]`
+#[derive(Debug, Clone, PartialEq)]
+pub struct IndexExpression {
+    pub target: Box<Expression>,
+    pub index: Box<Expression>,
     pub span: Span,
 }
 

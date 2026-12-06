@@ -59,10 +59,11 @@ pub struct ConstantDeclaration {
     pub span: Span,
 }
 
-// `set x to 2`
+// `set x to 2`, or `set xs[0][1] to 2` when `indices` is not empty.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Assignment {
     pub target: Identifier,
+    pub indices: Vec<Expression>,
     pub value: Expression,
     pub span: Span,
 }
