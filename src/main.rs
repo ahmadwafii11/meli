@@ -1,4 +1,11 @@
+use std::io;
+use std::process;
+
 fn main() {
-    println!("MeliLang Compiler v{}", env!("CARGO_PKG_VERSION"));
-    println!("A programming language built with Rust.");
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut stdout = io::stdout();
+    let mut stderr = io::stderr();
+
+    let code = melilang::cli::run_cli(&args, &mut stdout, &mut stderr);
+    process::exit(code);
 }
