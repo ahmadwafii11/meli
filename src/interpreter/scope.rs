@@ -1,0 +1,65 @@
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::{Rc, Weak};
+
+use super::value::Value;
+use crate::ast::FunctionDefinition;
+
+#[derive(Clone)]
+pub enum Binding<'a> {
+    Value(Value), // Whether a variable may be assigned was already decided by the checker.
+    
+    // Functions are not values, so a function never outlives the scope it is defined in.
+    // Holding that scope weakly avoids a reference cycle.
+    Function {
+        definition: &'a FunctionDefinition,
+        scope: Weak<Scope<'a>>,
+    },
+    Module,
+}
+
+// A run-time scope. 
+// Scopes form a chain through `parent`, following the nesting of the source text (not the order of calls).
+pub struct Scope<'a> {
+    bindings: RefCell<HashMap<String, Binding<'a>>>,
+    parent: Option<Rc<Scope<'a>>>,
+}
+
+impl<'a> Scope<'a> {
+    pub fn new(parent: Option<Rc<Scope<'a>>>) -> Rc<Self> {
+        Rc::new(Self {
+            bindings: RefCell::new(HashMap::new()),
+            parent,
+        })
+    }
+
+    pub fn declare(&self, name: &str, binding: Binding<'a>) {
+        self.bindings.borrow_mut().insert(name.to_string(), binding);
+    }
+
+    pub fn has_local(&self, name: &str) -> bool {
+        self.bindings.borrow().contains_key(name)
+    }
+
+    pub fn get(&self, name: &str) -> Option<Binding<'a>> {
+        if let Some(binding) = self.bindings.borrow().get(name) {
+            return Some(binding.clone());
+        }
+
+        self.parent.as_ref()?.get(name)
+    }
+
+    // Changes the value of an existing variable. 
+    // Returns false if there is none.
+    pub fn assign(&self, name: &str, new_value: Value) -> bool {
+        if let Some(Binding::Value(value)) = self.bindings.borrow_mut().get_mut(name) {
+            *value = new_value;
+            return true;
+        }
+
+        match &self.parent {
+            Some(parent) => parent.assign(name, new_value),
+            None => false,
+        }
+    }
+}

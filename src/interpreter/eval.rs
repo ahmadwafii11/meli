@@ -1,0 +1,397 @@
+use std::cmp::Ordering;
+use std::io::Write;
+use std::rc::Rc;
+
+use super::error::{RuntimeError, RuntimeErrorKind};
+use super::scope::{Binding, Scope};
+use super::value::Value;
+use super::MAX_CALL_DEPTH;
+
+use crate::ast::*;
+use crate::span::Span;
+
+type Result<T> = std::result::Result<T, RuntimeError>;
+
+// What a statement did: finished normally, or executed `return`.
+enum Flow {
+    Normal,
+    Return(Value),
+}
+
+pub fn run_program(program: &Program, output: &mut dyn Write) -> Result<()> {
+    let mut interpreter = Interpreter { output, depth: 0 };
+    let globals = Scope::new(None);
+
+    interpreter.exec_block(&program.statements, &globals)?;
+
+    Ok(())
+}
+
+struct Interpreter<'o> {
+    output: &'o mut dyn Write,
+    // The number of function calls currently in progress.
+    depth: usize,
+}
+
+fn internal(message: &'static str, span: Span) -> RuntimeError {
+    RuntimeError::new(RuntimeErrorKind::Internal { message }, span)
+}
+
+fn error(kind: RuntimeErrorKind, span: Span) -> RuntimeError {
+    RuntimeError::new(kind, span)
+}
+
+impl<'o> Interpreter<'o> {
+    // Runs a list of statements in `scope`. 
+    // Functions are declared first, so they can be called before their definition.
+    fn exec_block<'a>(
+        &mut self,
+        statements: &'a [Statement],
+        scope: &Rc<Scope<'a>>,
+    ) -> Result<Flow> {
+        for statement in statements {
+            if let Statement::FunctionDefinition(function) = statement {
+                scope.declare(
+                    &function.name.name,
+                    Binding::Function {
+                        definition: function,
+                        scope: Rc::downgrade(scope),
+                    },
+                );
+            }
+        }
+
+        for statement in statements {
+            if let Flow::Return(value) = self.exec_statement(statement, scope)? {
+                return Ok(Flow::Return(value));
+            }
+        }
+
+        Ok(Flow::Normal)
+    }
+
+    fn exec_statement<'a>(
+        &mut self,
+        statement: &'a Statement,
+        scope: &Rc<Scope<'a>>,
+    ) -> Result<Flow> {
+        match statement {
+            Statement::VariableDeclaration(node) => {
+                let value = self.eval(&node.value, scope)?;
+
+                scope.declare(&node.name.name, Binding::Value(value));
+            }
+            Statement::ConstantDeclaration(node) => {
+                let value = self.eval(&node.value, scope)?;
+
+                scope.declare(&node.name.name, Binding::Value(value));
+            }
+            Statement::Assignment(node) => {
+                let value = self.eval(&node.value, scope)?;
+
+                if !scope.assign(&node.target.name, value) {
+                    return Err(internal("assignment to an unknown variable", node.span));
+                }
+            }
+            // Declared when the enclosing block started.
+            Statement::FunctionDefinition(_) => {}
+            Statement::Conditional(node) => {
+                for branch in &node.branches {
+                    if self.eval_bool(&branch.condition, scope)? {
+                        let inner = Scope::new(Some(scope.clone()));
+
+                        return self.exec_block(&branch.body.statements, &inner);
+                    }
+                }
+
+                if let Some(body) = &node.else_body {
+                    let inner = Scope::new(Some(scope.clone()));
+
+                    return self.exec_block(&body.statements, &inner);
+                }
+            }
+            Statement::ForLoop(node) => {
+                let Value::Range { start, end } = self.eval(&node.iterable, scope)? else {
+                    return Err(internal("only a range can be repeated over", node.span));
+                };
+
+                for index in start..end {
+                    let inner = Scope::new(Some(scope.clone()));
+
+                    inner.declare(&node.variable.name, Binding::Value(Value::I32(index)));
+
+                    if let Flow::Return(value) = self.exec_block(&node.body.statements, &inner)? {
+                        return Ok(Flow::Return(value));
+                    }
+                }
+            }
+            Statement::WhileLoop(node) => {
+                while self.eval_bool(&node.condition, scope)? {
+                    let inner = Scope::new(Some(scope.clone()));
+
+                    if let Flow::Return(value) = self.exec_block(&node.body.statements, &inner)? {
+                        return Ok(Flow::Return(value));
+                    }
+                }
+            }
+            Statement::Return(node) => {
+                let value = match &node.value {
+                    Some(expression) => self.eval(expression, scope)?,
+                    None => Value::Unit,
+                };
+
+                return Ok(Flow::Return(value));
+            }
+            Statement::Show(node) => {
+                let value = self.eval(&node.value, scope)?;
+
+                writeln!(self.output, "{value}").map_err(|io_error| {
+                    error(
+                        RuntimeErrorKind::OutputFailed {
+                            message: io_error.to_string(),
+                        },
+                        node.span,
+                    )
+                })?;
+            }
+            Statement::Import(node) => {
+                let name = &node.path[0].name;
+
+                if !scope.has_local(name) {
+                    scope.declare(name, Binding::Module);
+                }
+            }
+            Statement::Expression(node) => {
+                self.eval(&node.expression, scope)?;
+            }
+        }
+
+        Ok(Flow::Normal)
+    }
+
+    fn eval_bool<'a>(&mut self, expression: &'a Expression, scope: &Rc<Scope<'a>>) -> Result<bool> {
+        match self.eval(expression, scope)? {
+            Value::Bool(value) => Ok(value),
+            _ => Err(internal("a condition is not a bool", expression.span())),
+        }
+    }
+
+    fn eval<'a>(&mut self, expression: &'a Expression, scope: &Rc<Scope<'a>>) -> Result<Value> {
+        match expression {
+            Expression::Literal(node) => eval_literal(node),
+            Expression::Identifier(node) => match scope.get(&node.name) {
+                Some(Binding::Value(value)) => Ok(value),
+                Some(_) => Err(internal("a function or module used as a value", node.span)),
+                None => Err(error(
+                    RuntimeErrorKind::UninitializedName {
+                        name: node.name.clone(),
+                    },
+                    node.span,
+                )),
+            },
+            Expression::Unary(node) => self.eval_unary(node, scope),
+            Expression::Binary(node) => self.eval_binary(node, scope),
+            Expression::Call(node) => self.eval_call(node, scope),
+            Expression::Grouping(node) => self.eval(&node.expression, scope),
+            Expression::Range(node) => {
+                let start = self.eval(&node.start, scope)?;
+                let end = self.eval(&node.end, scope)?;
+
+                match (start, end) {
+                    (Value::I32(start), Value::I32(end)) => Ok(Value::Range { start, end }),
+                    _ => Err(internal("range bounds are not integers", node.span)),
+                }
+            }
+            Expression::Array(node) => Err(internal("arrays are not supported yet", node.span)),
+        }
+    }
+
+    fn eval_unary<'a>(
+        &mut self,
+        node: &'a UnaryExpression,
+        scope: &Rc<Scope<'a>>,
+    ) -> Result<Value> {
+        // `-2147483648` is the one literal whose digits alone do not fit in an i32.
+        if node.operator == UnaryOperator::Negate {
+            if let Expression::Literal(LiteralExpression {
+                value: Literal::Integer(value),
+                ..
+            }) = node.operand.as_ref()
+            {
+                if *value == i64::from(i32::MAX) + 1 {
+                    return Ok(Value::I32(i32::MIN));
+                }
+            }
+        }
+
+        let operand = self.eval(&node.operand, scope)?;
+
+        match (node.operator, operand) {
+            (UnaryOperator::Negate, Value::I32(value)) => value
+                .checked_neg()
+                .map(Value::I32)
+                .ok_or_else(|| error(RuntimeErrorKind::IntegerOverflow, node.span)),
+            (UnaryOperator::Negate, Value::F32(value)) => Ok(Value::F32(-value)),
+            (UnaryOperator::Not, Value::Bool(value)) => Ok(Value::Bool(!value)),
+            _ => Err(internal("invalid operand for a unary operator", node.span)),
+        }
+    }
+
+    fn eval_binary<'a>(
+        &mut self,
+        node: &'a BinaryExpression,
+        scope: &Rc<Scope<'a>>,
+    ) -> Result<Value> {
+        // `and` and `or` skip the right side when the left side already decides the result.
+        if matches!(node.operator, BinaryOperator::And | BinaryOperator::Or) {
+            let left = self.eval_bool(&node.left, scope)?;
+
+            return match (node.operator, left) {
+                (BinaryOperator::And, false) => Ok(Value::Bool(false)),
+                (BinaryOperator::Or, true) => Ok(Value::Bool(true)),
+                _ => Ok(Value::Bool(self.eval_bool(&node.right, scope)?)),
+            };
+        }
+
+        let left = self.eval(&node.left, scope)?;
+        let right = self.eval(&node.right, scope)?;
+
+        binary_operation(node.operator, left, right, node.span)
+    }
+
+    fn eval_call<'a>(&mut self, node: &'a FunctionCall, scope: &Rc<Scope<'a>>) -> Result<Value> {
+        let Expression::Identifier(callee) = node.callee.as_ref() else {
+            return Err(internal("only a function name can be called", node.span));
+        };
+
+        let Some(Binding::Function {
+            definition,
+            scope: defining_scope,
+        }) = scope.get(&callee.name)
+        else {
+            return Err(internal("the callee is not a function", callee.span));
+        };
+
+        // Arguments are evaluated in the caller's scope, from left to right.
+        let mut arguments = Vec::with_capacity(node.arguments.len());
+
+        for argument in &node.arguments {
+            arguments.push(self.eval(argument, scope)?);
+        }
+
+        if self.depth >= MAX_CALL_DEPTH {
+            return Err(error(
+                RuntimeErrorKind::StackOverflow {
+                    limit: MAX_CALL_DEPTH,
+                },
+                node.span,
+            ));
+        }
+
+        let Some(defining_scope) = defining_scope.upgrade() else {
+            return Err(internal("a function outlived its scope", node.span));
+        };
+
+        // The body sees the scope the function was defined in, not the caller's.
+        let call_scope = Scope::new(Some(defining_scope));
+
+        for (parameter, value) in definition.parameters.iter().zip(arguments) {
+            call_scope.declare(&parameter.name.name, Binding::Value(value));
+        }
+
+        self.depth += 1;
+        let flow = self.exec_block(&definition.body.statements, &call_scope);
+        self.depth -= 1;
+
+        match flow? {
+            Flow::Return(value) => Ok(value),
+            Flow::Normal => Ok(Value::Unit),
+        }
+    }
+}
+
+fn eval_literal(node: &LiteralExpression) -> Result<Value> {
+    Ok(match &node.value {
+        Literal::Integer(value) => Value::I32(
+            i32::try_from(*value)
+                .map_err(|_| error(RuntimeErrorKind::IntegerOverflow, node.span))?,
+        ),
+        Literal::Float(value) => Value::F32(*value as f32),
+        Literal::Boolean(value) => Value::Bool(*value),
+        Literal::String(value) => Value::String(value.clone()),
+        Literal::Char(value) => Value::Char(*value),
+    })
+}
+
+fn binary_operation(
+    operator: BinaryOperator,
+    left: Value,
+    right: Value,
+    span: Span,
+) -> Result<Value> {
+    use BinaryOperator::*;
+
+    match operator {
+        Add | Subtract | Multiply | Divide | Modulo => match (left, right) {
+            (Value::I32(a), Value::I32(b)) => integer_operation(operator, a, b, span),
+            (Value::F32(a), Value::F32(b)) => Ok(Value::F32(match operator {
+                Add => a + b,
+                Subtract => a - b,
+                Multiply => a * b,
+                Divide => a / b,
+                _ => a % b,
+            })),
+            _ => Err(internal(
+                "invalid operands for an arithmetic operator",
+                span,
+            )),
+        },
+        Equal | NotEqual | Greater | Less | GreaterEqual | LessEqual => {
+            let ordering = match (&left, &right) {
+                (Value::I32(a), Value::I32(b)) => a.partial_cmp(b),
+                (Value::F32(a), Value::F32(b)) => a.partial_cmp(b),
+                (Value::Char(a), Value::Char(b)) => a.partial_cmp(b),
+                (Value::Bool(a), Value::Bool(b)) => a.partial_cmp(b),
+                (Value::String(a), Value::String(b)) => a.partial_cmp(b),
+                _ => return Err(internal("invalid operands for a comparison", span)),
+            };
+
+            // `ordering` is None only when a float is NaN, which is never equal or ordered.
+            Ok(Value::Bool(match operator {
+                Equal => ordering == Some(Ordering::Equal),
+                NotEqual => ordering != Some(Ordering::Equal),
+                Greater => ordering == Some(Ordering::Greater),
+                Less => ordering == Some(Ordering::Less),
+                GreaterEqual => matches!(ordering, Some(Ordering::Greater | Ordering::Equal)),
+                _ => matches!(ordering, Some(Ordering::Less | Ordering::Equal)),
+            }))
+        }
+        MatrixMultiply => Err(internal("matrix multiplication is not supported yet", span)),
+        And | Or => Err(internal("logical operators are handled earlier", span)),
+    }
+}
+
+fn integer_operation(operator: BinaryOperator, a: i32, b: i32, span: Span) -> Result<Value> {
+    let overflow = || error(RuntimeErrorKind::IntegerOverflow, span);
+
+    let result = match operator {
+        BinaryOperator::Add => a.checked_add(b).ok_or_else(overflow)?,
+        BinaryOperator::Subtract => a.checked_sub(b).ok_or_else(overflow)?,
+        BinaryOperator::Multiply => a.checked_mul(b).ok_or_else(overflow)?,
+        BinaryOperator::Divide | BinaryOperator::Modulo => {
+            if b == 0 {
+                return Err(error(RuntimeErrorKind::DivisionByZero, span));
+            }
+
+            // Only i32::MIN divided by -1 is left to fail.
+            if operator == BinaryOperator::Divide {
+                a.checked_div(b).ok_or_else(overflow)?
+            } else {
+                a.checked_rem(b).ok_or_else(overflow)?
+            }
+        }
+        _ => return Err(internal("not an arithmetic operator", span)),
+    };
+
+    Ok(Value::I32(result))
+}
