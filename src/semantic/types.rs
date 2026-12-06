@@ -1,37 +1,60 @@
 use std::fmt;
 
 // The types known to the type checker.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Type {
     I32,
     F32,
     Bool,
     String,
     Char,
+    Array(Box<Type>, usize), // `Array[T, N]`: exactly N values of type T. The length is part of the type.
     Unit, // The result of a function without `returns`. It is not a value.
     Range, // The value of a range such as `0..10`.
     Error, // A type that could not be determined because of an earlier error. It matches everything so one mistake is reported only once.
 }
 
 impl Type {
-    pub fn is_numeric(self) -> bool {
+    pub fn is_numeric(&self) -> bool {
         matches!(self, Type::I32 | Type::F32)
+    }
+
+    pub fn is_error(&self) -> bool {
+        matches!(self, Type::Error)
+    }
+
+    // True when a value of type `other` can be used where `self` is expected.
+    // Types must be identical, except that an unknown type (after an earlier error) matches anything, also inside an array type.
+    pub fn matches(&self, other: &Type) -> bool {
+        match (self, other) {
+            (Type::Error, _) | (_, Type::Error) => true,
+            (Type::Array(a, n), Type::Array(b, m)) => n == m && a.matches(b),
+            (a, b) => a == b,
+        }
+    }
+
+    // Whether `is equal to` can compare two values of this type.
+    pub fn is_comparable(&self) -> bool {
+        match self {
+            Type::I32 | Type::F32 | Type::Bool | Type::String | Type::Char | Type::Error => true,
+            Type::Array(element, _) => element.is_comparable(),
+            Type::Unit | Type::Range => false,
+        }
     }
 }
 
 impl fmt::Display for Type {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let name = match self {
-            Type::I32 => "i32",
-            Type::F32 => "f32",
-            Type::Bool => "bool",
-            Type::String => "String",
-            Type::Char => "char",
-            Type::Unit => "nothing",
-            Type::Range => "a range",
-            Type::Error => "an unknown type",
-        };
-
-        write!(f, "{name}")
+        match self {
+            Type::I32 => write!(f, "i32"),
+            Type::F32 => write!(f, "f32"),
+            Type::Bool => write!(f, "bool"),
+            Type::String => write!(f, "String"),
+            Type::Char => write!(f, "char"),
+            Type::Array(element, length) => write!(f, "Array[{element}, {length}]"),
+            Type::Unit => write!(f, "nothing"),
+            Type::Range => write!(f, "a range"),
+            Type::Error => write!(f, "an unknown type"),
+        }
     }
 }
