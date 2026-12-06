@@ -1,13 +1,13 @@
-use crate::span::Span;
-
 use crate::lexer::LexerError;
 use crate::parser::{ParseError, ParseErrorKind};
 use crate::semantic::SemanticError;
+use crate::span::Span;
 
 // One problem found in a program, ready to be shown to the user.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Diagnostic {
-    pub label: &'static str, // "error" for problems found before the program runs, "runtime error" afterwards.
+    // "error" for problems found before the program runs, "runtime error" afterwards.
+    pub label: &'static str,
     pub message: String,
     pub span: Span,
 }
@@ -40,6 +40,11 @@ impl From<ParseError> for Diagnostic {
     fn from(error: ParseError) -> Self {
         match error.kind {
             ParseErrorKind::Lexical(inner) => inner.into(),
+            kind @ ParseErrorKind::TooManyErrors { .. } => Diagnostic {
+                label: "note",
+                message: kind.to_string(),
+                span: error.span,
+            },
             kind => Diagnostic::error(kind.to_string(), error.span),
         }
     }
@@ -63,11 +68,14 @@ pub fn render(file: &str, source: &str, diagnostic: &Diagnostic) -> String {
     let end = diagnostic.span.end;
     let line_text = source.lines().nth(start.line - 1).unwrap_or("");
     let line_length = line_text.chars().count();
-    let before = start.column.saturating_sub(1); // Columns count characters, starting at 1.
+
+    // Columns count characters, starting at 1.
+    let before = start.column.saturating_sub(1);
     let width = if end.line == start.line {
         end.column.saturating_sub(start.column)
     } else {
-        line_length.saturating_sub(before) // A span over several lines underlines the rest of its first line.
+        // A span over several lines underlines the rest of its first line.
+        line_length.saturating_sub(before)
     }
     .max(1);
 

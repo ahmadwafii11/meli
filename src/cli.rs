@@ -19,8 +19,7 @@ Commands:
   version        Show the version
 ";
 
-// Runs the command line. 
-// Returns the exit code.
+// Runs the command line. Returns the exit code.
 pub fn run_cli(args: &[String], out: &mut (dyn Write + Send), err: &mut dyn Write) -> i32 {
     let command = args.first().map(String::as_str);
 
@@ -97,7 +96,11 @@ fn report_compile_errors(
         let _ = writeln!(err, "{}", render(path, source, diagnostic));
     }
 
-    let count = diagnostics.len();
+    // A "note" (such as "too many errors") is not an error of its own.
+    let count = diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.label == "error")
+        .count();
     let plural = if count == 1 { "" } else { "s" };
 
     let _ = writeln!(err, "found {count} error{plural} in {path}");

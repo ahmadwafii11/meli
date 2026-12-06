@@ -291,3 +291,29 @@ fn test_examples_pass_check_and_run() {
         assert!(!stdout(&output).is_empty(), "{name} printed nothing");
     }
 }
+
+#[test]
+fn test_check_reports_every_syntax_error_at_once() {
+    let path = program(
+        "many_syntax_errors.mlg",
+        "let a be\nshow 1\nshow 2 +\nshow $\n",
+    );
+    let output = meli(&["check", &path]);
+    let text = stderr(&output);
+
+    assert_eq!(code(&output), 1);
+    assert_eq!(text.matches("error:").count(), 3);
+    assert!(text.ends_with(&format!("found 3 errors in {path}\n")));
+}
+
+#[test]
+fn test_check_limits_the_errors_and_does_not_count_the_note() {
+    let path = program("too_many_errors.mlg", &"show )\n".repeat(30));
+    let output = meli(&["check", &path]);
+    let text = stderr(&output);
+
+    assert_eq!(code(&output), 1);
+    assert_eq!(text.matches("error:").count(), 20);
+    assert!(text.contains("note: too many errors; only the first 20 are shown"));
+    assert!(text.ends_with(&format!("found 20 errors in {path}\n")));
+}

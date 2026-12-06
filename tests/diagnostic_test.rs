@@ -161,9 +161,27 @@ fn test_semantic_errors_keep_their_order() {
 }
 
 #[test]
-fn test_lexer_and_parser_stop_at_the_first_error() {
-    assert_eq!(compile("let a be $\nlet b be $\n").unwrap_err().len(), 1);
-    assert_eq!(compile("let a be\nlet b be\n").unwrap_err().len(), 1);
+fn test_lexer_and_parser_report_every_error() {
+    assert_eq!(compile("let a be $\nlet b be $\n").unwrap_err().len(), 2);
+    assert_eq!(compile("let a be\nlet b be\n").unwrap_err().len(), 2);
+}
+
+#[test]
+fn test_names_and_types_are_not_checked_while_the_syntax_is_broken() {
+    let diagnostics = compile("show missing\nlet a be\n").unwrap_err();
+
+    assert_eq!(diagnostics.len(), 1);
+    assert!(diagnostics[0].message.contains("expected an expression"));
+}
+
+#[test]
+fn test_too_many_errors_ends_with_a_note() {
+    let diagnostics = compile(&"show )\n".repeat(30)).unwrap_err();
+    let last = diagnostics.last().unwrap();
+
+    assert_eq!(diagnostics.len(), 21);
+    assert_eq!(last.label, "note");
+    assert!(last.message.contains("too many errors"));
 }
 
 #[test]

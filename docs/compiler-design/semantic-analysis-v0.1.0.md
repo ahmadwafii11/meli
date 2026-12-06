@@ -14,7 +14,7 @@ Semantic analysis memeriksa arti program setelah Parser selesai. Parser hanya me
 melilang::semantic::analyze(program: &Program) -> Result<(), Vec<SemanticError>>
 ```
 
-Berbeda dari Parser, analyzer tidak berhenti pada error pertama. Semua error dikumpulkan dan diurutkan menurut posisi di source.
+Analyzer tidak berhenti pada error pertama. Semua error dikumpulkan dan diurutkan menurut posisi di source. Analyzer hanya berjalan bila parsing tidak menghasilkan error.
 
 ## 2. Simbol
 

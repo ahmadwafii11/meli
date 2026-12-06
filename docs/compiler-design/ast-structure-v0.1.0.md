@@ -1135,16 +1135,31 @@ Bagian ini mencatat bentuk AST yang benar-benar diimplementasikan di `src/ast/`.
 
 ### 15.5. Error
 
-`ParseError { kind, span }` dengan `ParseErrorKind`: `Lexical`, `UnexpectedToken`, `UnexpectedIndent`, `MissingExpression`, `MissingColon`, `MissingBlock`, `MissingNewline`, `MissingClosingDelimiter`, `InvalidOperatorSequence`, `ChainedComparison`, `ChainedRange`, `InvalidTypeAnnotation`, `InvalidFunctionDeclaration`, `InvalidConditionalStructure`, `IntegerOutOfRange`, `FloatOutOfRange`.
+`ParseError { kind, span }` dengan `ParseErrorKind`: `Lexical`, `UnexpectedToken`, `UnexpectedIndent`, `MissingExpression`, `MissingColon`, `MissingBlock`, `MissingNewline`, `MissingClosingDelimiter`, `InvalidOperatorSequence`, `ChainedComparison`, `ChainedRange`, `InvalidTypeAnnotation`, `InvalidFunctionDeclaration`, `InvalidConditionalStructure`, `IntegerOutOfRange`, `FloatOutOfRange`, `TooManyErrors`.
 
-Parser berhenti pada error pertama. Error recovery (butir 14 pada bagian 13) belum diimplementasikan.
+`parse` dan `parse_tokens` berhenti pada error pertama. `parse_recovering` melaporkan banyak error sekaligus (lihat 15.7).
+
+### 15.7. Error recovery
+
+`parse_recovering(source)` mengembalikan `(Program, Vec<ParseError>)`. Program hanya berisi statement yang berhasil diparse dan tidak boleh diperiksa atau dijalankan bila daftar error tidak kosong.
+
+- **Per statement.** Saat sebuah statement gagal, error dicatat, sisa baris dibuang sampai akhir baris, lalu parsing berlanjut dari statement berikutnya.
+- **Blok.** Error di badan blok hanya membuang statement yang rusak; sisa blok tetap diparse. Bila header blok yang rusak (titik dua hilang, ekspresi kondisi rusak, header fungsi rusak), seluruh blok yang menjorok di bawahnya ikut dilewati sampai dedent, sehingga tidak muncul error palsu dari isinya. Indent yang tidak diminta header mana pun (`UnexpectedIndent`) membuang seluruh blok itu.
+- **`MissingBlock` di awal baris.** Header selesai tetapi tidak ada isi yang menjorok; baris berikutnya adalah statement yang sah dan tidak dibuang.
+- **Lexer.** `tokenize_recovering` mengumpulkan semua error leksikal. Teks yang salah dibuang (karakter tak dikenal, string tak tertutup, angka rusak), sehingga token di sekitarnya tetap sampai ke parser. Error sintaks pada baris yang sudah punya error leksikal tidak dilaporkan lagi.
+- **Anti-kaskade.** Error kedua pada baris yang sama dengan error sebelumnya tidak dilaporkan.
+- **Batas.** Paling banyak 20 error (`MAX_ERRORS`). Bila ada lebih banyak, ditambahkan satu `TooManyErrors` di akhir. Parsing berhenti begitu error ke-21 ditemukan.
+- **Hasil.** Error diurutkan menurut posisi. Garis bawah `^` dan ringkasan sama dengan error lain; `TooManyErrors` ditampilkan dengan label `note` dan tidak dihitung pada `found N errors`.
+- **Keterbatasan.** Baris menjorok yang mengikuti statement sederhana yang rusak ikut dilewati bersama blok-nya, sehingga salah indentasi di situ tidak dilaporkan. Tidak ada upaya menebak perbaikan atau menyisipkan token.
 
 ### 15.6. API
 
 ```rust
 melilang::parser::parse(source: &str) -> Result<Program, ParseError>
 melilang::parser::parse_tokens(tokens: Vec<Token>) -> Result<Program, ParseError>
+melilang::parser::parse_recovering(source: &str) -> (Program, Vec<ParseError>)
 melilang::lexer::tokenize(source: &str) -> Result<Vec<Token>, LexerError>
+melilang::lexer::tokenize_recovering(source: &str) -> (Vec<Token>, Vec<LexerError>)
 ```
 
-`tokenize` selalu menghasilkan daftar yang berakhir dengan satu token `Eof`, dan berhenti pada error lexical pertama.
+`tokenize` selalu menghasilkan daftar yang berakhir dengan satu token `Eof`, dan berhenti pada error lexical pertama. `tokenize_recovering` tidak berhenti: semua error dikumpulkan dan token tetap diproduksi sampai `Eof`.

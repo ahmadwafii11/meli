@@ -369,7 +369,21 @@ impl Parser {
                     break;
                 }
                 TokenKind::Eof => break,
-                _ => statements.push(self.parse_statement()?),
+                _ => {
+                    let before = self.current;
+
+                    match self.parse_statement() {
+                        Ok(statement) => statements.push(statement),
+                        Err(error) if self.recovering => {
+                            self.recover(error);
+
+                            if self.current == before {
+                                self.advance();
+                            }
+                        }
+                        Err(error) => return Err(error),
+                    }
+                }
             }
         }
 

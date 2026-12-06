@@ -47,8 +47,8 @@ error: expected f32, found i32 (there is no implicit conversion between i32 and 
 - Lokasi `file:baris:kolom` dimulai dari 1. Kolom dihitung per karakter, bukan per byte.
 - Tanda `^` menggarisbawahi seluruh span. Span yang melintasi beberapa baris hanya menggarisbawahi sisa baris pertama; span kosong tetap diberi satu `^`.
 - Tab pada baris source disalin ke baris penanda agar tetap sejajar.
-- Setelah error compile, `meli` mencetak ringkasan `found N error(s) in <file>`. Error runtime tidak punya ringkasan.
-- Lexer dan parser berhenti pada error pertama; semantic dan type checker melaporkan semua errornya.
+- Setelah error compile, `meli` mencetak ringkasan `found N error(s) in <file>`. Error runtime tidak punya ringkasan. Diagnostik berlabel `note` (misalnya "too many errors") tidak dihitung.
+- Lexer dan parser melaporkan semua error sintaks yang dapat mereka temukan (paling banyak 20, lalu satu `note`). Name resolution dan type checker baru berjalan bila sintaks benar, karena statement yang rusak tidak ada di program. Semantic dan type checker melaporkan semua errornya.
 
 ## 4. Nilai runtime
 
@@ -140,7 +140,7 @@ Span menunjuk ke ekspresi yang gagal (seluruh ekspresi biner untuk aritmetika, p
 ## 7. API Rust
 
 ```rust
-melilang::driver::compile(source: &str) -> Result<Program, Vec<Diagnostic>>
+melilang::driver::compile(source: &str) -> Result<Program, Vec<Diagnostic>>   // memakai parse_recovering
 melilang::driver::run_source(source: &str, output: &mut (dyn Write + Send)) -> Result<(), RunError>
 melilang::interpreter::run(program: &Program, output: &mut (dyn Write + Send)) -> Result<(), RuntimeError>
 melilang::diagnostic::render(file: &str, source: &str, diagnostic: &Diagnostic) -> String

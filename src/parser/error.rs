@@ -46,6 +46,10 @@ pub enum ParseErrorKind {
     },
     IntegerOutOfRange,
     FloatOutOfRange,
+    // Added after the last reported error when more were found.
+    TooManyErrors {
+        limit: usize,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -190,6 +194,9 @@ impl fmt::Display for ParseErrorKind {
             ParseErrorKind::InvalidConditionalStructure { reason } => write!(f, "{reason}"),
             ParseErrorKind::IntegerOutOfRange => write!(f, "integer literal is out of range"),
             ParseErrorKind::FloatOutOfRange => write!(f, "float literal is out of range"),
+            ParseErrorKind::TooManyErrors { limit } => {
+                write!(f, "too many errors; only the first {limit} are shown")
+            }
         }
     }
 }

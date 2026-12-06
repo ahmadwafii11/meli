@@ -39,7 +39,12 @@ impl<'src> Lexer<'src> {
         self.cursor.is_at_end()
     }
 
-    // Retuns the current character without consuming it
+    // True when no token or error is queued.
+    fn pending_is_empty(&self) -> bool {
+        self.pending.is_empty()
+    }
+
+    // Returns the current character without consuming it
     pub fn peek(&self) -> Option<char> {
         self.cursor.peek()
     }
@@ -54,9 +59,9 @@ impl<'src> Lexer<'src> {
         self.cursor.advanced()
     }
 
-    // Produces the next token or a lexical error
+    // Produces the next token, or a lexical error
     pub fn next_token(&mut self) -> Result<Token, LexerError> {
-        // Return pending tokens first.
+        // Return queued tokens and errors first.
         if let Some(item) = self.pending.pop_front() {
             return item;
         }
@@ -78,12 +83,13 @@ impl<'src> Lexer<'src> {
             }
 
             match self.cursor.peek() {
-                // Ignore horizontal whitespace for this initial stage.
+                // Whitespace between tokens (leading whitespace is handled by begin_line).
                 Some(' ' | '\t') => {
                     self.cursor.advanced();
                 }
 
-                // Logical line separator.
+                // End of a logical line. 
+                // Only reached after at least one token on the line, because begin_line consumes blank lines silently.
                 Some('\n' | '\r') => {
                     return Ok(self.scan_newline());
                 }
@@ -641,6 +647,39 @@ impl<'src> Lexer<'src> {
         match self.pending.pop_front() {
             Some(Ok(token)) => token,
             _ => self.make_empty_token(TokenKind::Eof),
+        }
+    }
+}
+
+// Scans the whole source without stopping at errors. 
+// Every lexical error is collected, and the offending text is skipped, so the tokens around it are still produced. 
+// The token list always ends with an Eof token.
+pub fn tokenize_recovering(source: &str) -> (Vec<Token>, Vec<LexerError>) {
+    let mut lexer = Lexer::new(source);
+    let mut tokens = Vec::new();
+    let mut errors = Vec::new();
+
+    loop {
+        let before = lexer.position().offset;
+
+        match lexer.next_token() {
+            Ok(token) => {
+                let is_eof = token.kind == TokenKind::Eof;
+
+                tokens.push(token);
+
+                if is_eof {
+                    return (tokens, errors);
+                }
+            }
+            Err(error) => {
+                errors.push(error);
+
+                // Every error consumes the bad text, but make sure of progress anyway.
+                if lexer.position().offset == before && lexer.pending_is_empty() {
+                    lexer.advanced();
+                }
+            }
         }
     }
 }

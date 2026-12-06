@@ -5,5 +5,5 @@ pub mod token;
 
 pub use cursor::Cursor;
 pub use error::{LexerError, LexerErrorKind};
-pub use lexer::{tokenize, Lexer};
+pub use lexer::{tokenize, tokenize_recovering, Lexer};
 pub use token::{Token, TokenKind};

@@ -7,7 +7,7 @@ mod types;
 pub use error::{describe_token_kind, ParseError, ParseErrorKind};
 
 use crate::ast::Program;
-use crate::lexer::{tokenize, Token, TokenKind};
+use crate::lexer::{tokenize, tokenize_recovering, Token, TokenKind};
 use crate::span::{Position, Span};
 
 // Scans and parses a whole source text. Only the first error is reported.
@@ -15,6 +15,44 @@ pub fn parse(source: &str) -> Result<Program, ParseError> {
     let tokens = tokenize(source)?;
 
     parse_tokens(tokens)
+}
+
+// The most syntax errors reported for one source text.
+pub const MAX_ERRORS: usize = 20;
+
+pub fn parse_recovering(source: &str) -> (Program, Vec<ParseError>) {
+    let (tokens, lexical) = tokenize_recovering(source);
+    let end = tokens.last().map(|token| token.span.end).unwrap_or(START);
+
+    let mut parser = Parser::new(tokens);
+    parser.recovering = true;
+
+    let program = parser.parse_program_recovering();
+    let stopped = parser.stopped;
+
+    // A line with a lexical error is already known to be broken; a syntax error
+    // that only follows from the missing token would be noise.
+    let lexical_lines: Vec<_> = lexical.iter().map(|error| error.span.start.line).collect();
+
+    let mut errors: Vec<ParseError> = lexical.into_iter().map(ParseError::from).collect();
+
+    errors.extend(
+        parser
+            .errors
+            .into_iter()
+            .filter(|error| !lexical_lines.contains(&error.span.start.line)),
+    );
+    errors.sort_by_key(|error| error.span.start.offset);
+
+    if errors.len() > MAX_ERRORS || stopped {
+        errors.truncate(MAX_ERRORS);
+        errors.push(ParseError::new(
+            ParseErrorKind::TooManyErrors { limit: MAX_ERRORS },
+            Span::empty(end),
+        ));
+    }
+
+    (program, errors)
 }
 
 pub fn parse_tokens(tokens: Vec<Token>) -> Result<Program, ParseError> {
@@ -26,6 +64,11 @@ pub struct Parser {
     current: usize,
     // End of the last real (non-structural) token consumed.
     last_end: Position,
+    // Error recovery (see `parse_recovering`). Off for `parse`, which stops at the first error.
+    recovering: bool,
+    errors: Vec<ParseError>,
+    // Set when the error limit was reached and parsing was cut short.
+    stopped: bool,
 }
 
 const START: Position = Position {
@@ -52,6 +95,9 @@ impl Parser {
             tokens,
             current: 0,
             last_end,
+            recovering: false,
+            errors: Vec::new(),
+            stopped: false,
         }
     }
 
@@ -71,6 +117,129 @@ impl Parser {
         };
 
         Ok(Program { statements, span })
+    }
+
+    // The statements of a program, skipping broken ones.
+    fn parse_program_recovering(&mut self) -> Program {
+        let mut statements = Vec::new();
+
+        loop {
+            // A Dedent here only follows an indentation error that was reported already.
+            while matches!(self.peek_kind(), TokenKind::Newline | TokenKind::Dedent) {
+                self.advance();
+            }
+
+            if self.check(TokenKind::Eof) {
+                break;
+            }
+
+            let before = self.current;
+
+            match self.parse_statement() {
+                Ok(statement) => statements.push(statement),
+                Err(error) => {
+                    self.recover(error);
+
+                    if self.current == before {
+                        self.advance();
+                    }
+                }
+            }
+        }
+
+        let span = match (statements.first(), statements.last()) {
+            (Some(first), Some(last)) => Span::new(first.span().start, last.span().end),
+            _ => Span::empty(START),
+        };
+
+        Program { statements, span }
+    }
+
+    // ---- error recovery ----
+
+    // Records an error and moves to the start of the next statement.
+    fn recover(&mut self, error: ParseError) {
+        // `MissingBlock` at the first token of a line means the header was complete
+        // and that line is a good statement; every other error leaves junk to skip.
+        let skip_line =
+            !(self.first_on_line() && matches!(error.kind, ParseErrorKind::MissingBlock { .. }));
+
+        // A second error on the same line is almost always caused by the first.
+        let same_line = self
+            .errors
+            .last()
+            .is_some_and(|last| last.span.start.line == error.span.start.line);
+
+        if !same_line {
+            self.errors.push(error);
+        }
+
+        // One more than the limit shows that there is something left to report.
+        if self.errors.len() > MAX_ERRORS {
+            self.stopped = true;
+            self.current = self.tokens.len() - 1; // the Eof token
+
+            return;
+        }
+
+        self.synchronize(skip_line);
+    }
+
+    fn first_on_line(&self) -> bool {
+        self.current == 0
+            || matches!(
+                self.tokens[self.current - 1].kind,
+                TokenKind::Newline | TokenKind::Indent | TokenKind::Dedent
+            )
+    }
+
+    // Skips the rest of the broken line and any indented block that belongs to it.
+    fn synchronize(&mut self, skip_line: bool) {
+        // An indent that no header asked for: the whole block is garbage.
+        if self.check(TokenKind::Indent) {
+            self.skip_block();
+
+            return;
+        }
+
+        if skip_line {
+            while !matches!(
+                self.peek_kind(),
+                TokenKind::Newline | TokenKind::Eof | TokenKind::Dedent | TokenKind::Indent
+            ) {
+                self.advance();
+            }
+
+            self.eat(TokenKind::Newline);
+        }
+
+        if self.check(TokenKind::Indent) {
+            self.skip_block();
+        }
+    }
+
+    // Skips an indented block, nested blocks included. Expects the current token to be Indent.
+    fn skip_block(&mut self) {
+        let mut depth = 0;
+
+        loop {
+            match self.peek_kind() {
+                TokenKind::Eof => return,
+                TokenKind::Indent => depth += 1,
+                TokenKind::Dedent => {
+                    depth -= 1;
+
+                    if depth == 0 {
+                        self.advance();
+
+                        return;
+                    }
+                }
+                _ => {}
+            }
+
+            self.advance();
+        }
     }
 
     // ---- token helpers ----
