@@ -22,6 +22,12 @@ pub enum Binding<'a> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum BuiltinFunction {
     Length,
+    Zeros,
+    Ones,
+    Transpose,
+    Sum,
+    Relu,
+    Exp,
 }
 
 // A run-time scope. 

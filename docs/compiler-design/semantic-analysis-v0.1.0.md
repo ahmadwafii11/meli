@@ -65,7 +65,7 @@ Aturan:
 - `use ml.layers` hanya mencatat nama modul `ml` di scope saat ini. Isi modul tidak diperiksa, karena member access belum ada di v0.1.0.
 - `use ml` yang diulang di scope yang sama tidak menjadi error.
 - `use ml` ketika `ml` sudah dideklarasikan sebagai hal lain adalah `AlreadyDeclared`.
-- Satu-satunya fungsi bawaan adalah `length(xs)`. Ia berada di scope prelude di luar scope global, sehingga program boleh menyembunyikannya dengan mendeklarasikan nama `length` sendiri. Memanggil fungsi lain yang tidak didefinisikan di program adalah `UndefinedName`.
+- Fungsi bawaan adalah `length`, `zeros`, `ones`, `transpose`, `sum`, `relu`, dan `exp` (lihat 7.1.3). Semuanya berada di scope prelude di luar scope global, sehingga program boleh menyembunyikannya dengan mendeklarasikan nama yang sama. Jumlah argumen diperiksa di sini (`WrongArgumentCount`), kecuali `zeros` dan `ones` yang menerima satu argumen atau lebih dan diperiksa oleh type checker. Memanggil fungsi lain yang tidak didefinisikan di program adalah `UndefinedName`.
 
 ## 7. Type Checker
 
@@ -103,6 +103,20 @@ Kecocokan tipe array bersifat mendalam: elemen dan panjang harus sama. `Array[i3
 - **Indeks.** `t[i]` bertipe tensor tanpa dimensi pertama, atau `f32` bila sisa dimensi habis. Indeks literal diperiksa terhadap dimensi tersebut (`ConstantIndexOutOfBounds`). Mengindeks `f32` adalah `NotIndexable`.
 - `length(t)` memberi dimensi pertama sebagai `i32`; `repeat for each x in t` memberi `x` bertipe baris tersebut.
 - Tensor dapat dibandingkan dengan `is equal to` / `is not equal to` tetapi tidak berurutan. Unary `-` berlaku untuk tensor.
+
+### 7.1.3. Fungsi bawaan tensor
+
+| Fungsi | Argumen | Hasil |
+|---|---|---|
+| `zeros(d1, ..., dn)`, `ones(d1, ..., dn)` | `n >= 1` literal bulat antara 1 dan `i32::MAX` | `Tensor[f32, d1, ..., dn]` |
+| `transpose(t)` | tensor 2-D `(m, n)` | `Tensor[f32, n, m]` |
+| `sum(t)` | tensor berapa pun dimensinya | `f32` |
+| `relu(x)`, `exp(x)` | `f32` atau tensor | tipe yang sama dengan argumen |
+
+- Dimensi `zeros` dan `ones` harus ditulis sebagai literal bulat (`zeros(2, 3)`), bukan variabel atau ekspresi, supaya shape diketahui sebelum program berjalan. Bila tidak, `InvalidTensorShapeArguments`; dimensi di luar rentang adalah `InvalidTensorDimension`.
+- Tensor yang dibuat `zeros` atau `ones` paling banyak 1.048.576 elemen (`TensorTooLarge`). Batas ini hanya berlaku untuk tensor yang dialokasikan; tipe `Tensor[...]` yang besar tetap sah selama tidak dibuat.
+- Argumen yang salah jenis adalah `ExpectedTensor` (pesan: `expected a 2-dimensional tensor, found Tensor[f32, 3]`). Setelah error itu hasilnya tetap bertipe sesuai fungsi (`sum` tetap `f32`), sehingga tidak ada error susulan.
+- Bentuk `zeros()` tanpa dimensi yang mengambil shape dari anotasi tidak didukung: interpreter tidak membawa tipe, sehingga shape harus tertulis di argumen.
 
 ### 7.2. Literal dan inferensi
 
@@ -166,6 +180,6 @@ Tipe: `TypeMismatch`, `UnknownType`, `UnsupportedType`, `UnsupportedFeature`, `I
 
 Array: `InvalidTypeArguments`, `InvalidArrayLength`, `EmptyArrayLiteral`, `InvalidElementType`, `NotIndexable`, `IndexNotInteger`, `ConstantIndexOutOfBounds`, `ExpectedArray`.
 
-Tensor: `InvalidTensorDimension`, `TensorLiteralLength`, `TensorShapeMismatch`, `MatrixMultiplyShape` (dan `InvalidTypeArguments`, `TypeMismatch`, `ConstantIndexOutOfBounds` yang dipakai bersama array).
+Tensor: `InvalidTensorDimension`, `TensorLiteralLength`, `TensorShapeMismatch`, `MatrixMultiplyShape`, `InvalidTensorShapeArguments`, `TensorTooLarge`, `ExpectedTensor` (dan `InvalidTypeArguments`, `TypeMismatch`, `ConstantIndexOutOfBounds` yang dipakai bersama array).
 
 Pesan berformat `<pesan> at line L, column C`. Bila `i32` dan `f32` tertukar, pesan menambahkan catatan bahwa tidak ada konversi implisit.

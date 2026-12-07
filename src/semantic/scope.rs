@@ -7,6 +7,7 @@ pub enum SymbolKind {
     Variable { mutable: bool }, // `let` and `var` variables, parameters, and loop variables.
     Constant, // `define NAME as ...`
     Function { arity: usize },
+    VariadicFunction, // A built-in that takes one or more arguments (`zeros(2, 3)`); its checker counts them.
     Module, // Introduced by `use`.
 }
 

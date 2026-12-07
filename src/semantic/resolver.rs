@@ -6,7 +6,21 @@ use crate::span::{Position, Span};
 
 // Functions that exist in every program. 
 // They live in a scope outside the program's own, so a program may define a name of its own that hides one.
-pub const BUILTIN_FUNCTIONS: [(&str, usize); 1] = [("length", 1)];
+pub const BUILTIN_FUNCTIONS: [(&str, Arity); 7] = [
+    ("length", Arity::Exactly(1)),
+    ("zeros", Arity::Any),
+    ("ones", Arity::Any),
+    ("transpose", Arity::Exactly(1)),
+    ("sum", Arity::Exactly(1)),
+    ("relu", Arity::Exactly(1)),
+    ("exp", Arity::Exactly(1)),
+];
+
+#[derive(Clone, Copy)]
+pub enum Arity {
+    Exactly(usize),
+    Any,
+}
 
 // Checks names, mutability, `return` placement, and calls.
 // All errors found are returned, sorted by position.
@@ -21,7 +35,10 @@ pub fn analyze(program: &Program) -> Result<(), Vec<SemanticError>> {
 
     for (name, arity) in BUILTIN_FUNCTIONS {
         let symbol = Symbol {
-            kind: SymbolKind::Function { arity },
+            kind: match arity {
+                Arity::Exactly(arity) => SymbolKind::Function { arity },
+                Arity::Any => SymbolKind::VariadicFunction,
+            },
             span: Span::empty(Position {
                 offset: 0,
                 line: 1,
@@ -34,6 +51,7 @@ pub fn analyze(program: &Program) -> Result<(), Vec<SemanticError>> {
 
     resolver.scopes.push(false);
     resolver.visit_statements(&program.statements);
+    resolver.scopes.pop();
     resolver.scopes.pop();
 
     if resolver.errors.is_empty() {
@@ -175,8 +193,7 @@ impl Resolver {
         });
     }
 
-    // `use a.b` introduces the module name `a`. 
-    // Importing it twice is harmless.
+    // `use a.b` introduces the module name `a`. Importing it twice is harmless.
     fn visit_import(&mut self, import: &ImportStatement) {
         let module = &import.path[0];
 
@@ -202,7 +219,7 @@ impl Resolver {
                 SemanticErrorKind::AssignToImmutable { name }
             }
             SymbolKind::Constant => SemanticErrorKind::AssignToConstant { name },
-            SymbolKind::Function { .. } | SymbolKind::Module => {
+            SymbolKind::Function { .. } | SymbolKind::VariadicFunction | SymbolKind::Module => {
                 SemanticErrorKind::AssignToNonVariable { name }
             }
         };
@@ -281,7 +298,7 @@ impl Resolver {
                             call.span,
                         );
                     }
-                    SymbolKind::Function { .. } => {}
+                    SymbolKind::Function { .. } | SymbolKind::VariadicFunction => {}
                     _ => self.error(
                         SemanticErrorKind::NotCallable {
                             name: callee.name.clone(),

@@ -24,7 +24,17 @@ pub fn check_types(program: &Program) -> Result<(), Vec<SemanticError>> {
 
     // Built-in functions sit in a scope of their own, outside the program's.
     checker.scopes.push(false);
-    checker.declare("length", Entry::Builtin(Builtin::Length));
+    for (name, builtin) in [
+        ("length", Builtin::Length),
+        ("zeros", Builtin::Zeros),
+        ("ones", Builtin::Ones),
+        ("transpose", Builtin::Transpose),
+        ("sum", Builtin::Sum),
+        ("relu", Builtin::Relu),
+        ("exp", Builtin::Exp),
+    ] {
+        checker.declare(name, Entry::Builtin(builtin));
+    }
 
     checker.scopes.push(false);
     checker.check_statements(&program.statements);
@@ -44,8 +54,17 @@ pub fn check_types(program: &Program) -> Result<(), Vec<SemanticError>> {
 
 #[derive(Clone)]
 enum Builtin {
-    Length, // `length(xs)`: the number of elements of an array, as an i32.
+    Length, // `length(xs)`: the number of elements of an array or the first dimension of a tensor.
+    Zeros, // `zeros(2, 3)` and `ones(2, 3)`: a tensor of that shape. The dimensions must be written as integers so that the shape is known before the program runs.
+    Ones,
+    Transpose, // `transpose(t)`: a 2-D tensor with rows and columns swapped.
+    Sum, // `sum(t)`: the sum of all elements, as an f32.
+    Relu, // `relu(x)` and `exp(x)`: on an f32, or on every element of a tensor.
+    Exp,
 }
+
+// The most elements a tensor made by `zeros` or `ones` may have.
+pub const MAX_CREATED_TENSOR_ELEMENTS: usize = 1 << 20;
 
 #[derive(Clone)]
 enum Entry {
@@ -758,8 +777,8 @@ impl Checker {
             Expression::Identifier(callee) => match self.scopes.lookup(&callee.name) {
                 Some(lookup) => match lookup.symbol {
                     Entry::Function { params, ret } => Some((callee.name.clone(), params, ret)),
-                    Entry::Builtin(Builtin::Length) => {
-                        return self.check_length_call(call);
+                    Entry::Builtin(builtin) => {
+                        return self.check_builtin_call(builtin, call);
                     }
                     Entry::Value(found) => {
                         self.error(
@@ -832,6 +851,128 @@ impl Checker {
         }
 
         ret
+    }
+
+    fn check_builtin_call(&mut self, builtin: Builtin, call: &FunctionCall) -> Type {
+        match builtin {
+            Builtin::Length => self.check_length_call(call),
+            Builtin::Zeros => self.check_tensor_constructor("zeros", call),
+            Builtin::Ones => self.check_tensor_constructor("ones", call),
+            Builtin::Transpose => {
+                let found = self.single_argument(call);
+
+                match found {
+                    Type::Tensor(shape) if shape.len() == 2 => {
+                        Type::Tensor(vec![shape[1], shape[0]])
+                    }
+                    Type::Error => Type::Error,
+                    other => {
+                        self.error(
+                            SemanticErrorKind::ExpectedTensor {
+                                found: other,
+                                needs: "a 2-dimensional tensor",
+                            },
+                            call.arguments[0].span(),
+                        );
+                        Type::Error
+                    }
+                }
+            }
+            Builtin::Sum => match self.single_argument(call) {
+                Type::Tensor(_) => Type::F32,
+                Type::Error => Type::F32,
+                other => {
+                    self.error(
+                        SemanticErrorKind::ExpectedTensor {
+                            found: other,
+                            needs: "a tensor",
+                        },
+                        call.arguments[0].span(),
+                    );
+                    Type::F32
+                }
+            },
+            Builtin::Relu | Builtin::Exp => match self.single_argument(call) {
+                found @ (Type::F32 | Type::Tensor(_) | Type::Error) => found,
+                other => {
+                    self.error(
+                        SemanticErrorKind::ExpectedTensor {
+                            found: other,
+                            needs: "an f32 or a tensor",
+                        },
+                        call.arguments[0].span(),
+                    );
+                    Type::Error
+                }
+            },
+        }
+    }
+
+    // The type of the only argument. All arguments are checked; a wrong count is a
+    // name-resolution error, so with no argument there is nothing to report here.
+    fn single_argument(&mut self, call: &FunctionCall) -> Type {
+        let types: Vec<Type> = call
+            .arguments
+            .iter()
+            .map(|argument| self.value_type(argument))
+            .collect();
+
+        types.into_iter().next().unwrap_or(Type::Error)
+    }
+
+    // `zeros(d1, d2, ...)` and `ones(d1, d2, ...)`: every dimension is an integer literal.
+    fn check_tensor_constructor(&mut self, function: &'static str, call: &FunctionCall) -> Type {
+        for argument in &call.arguments {
+            self.value_type(argument);
+        }
+
+        let mut shape = Vec::new();
+
+        for argument in &call.arguments {
+            match constant_index(argument) {
+                Some(value) if value >= 1 && value <= i32::MAX as i64 => shape.push(value as usize),
+                Some(_) => {
+                    self.error(SemanticErrorKind::InvalidTensorDimension, argument.span());
+
+                    return Type::Error;
+                }
+                None => {
+                    self.error(
+                        SemanticErrorKind::InvalidTensorShapeArguments { function },
+                        argument.span(),
+                    );
+
+                    return Type::Error;
+                }
+            }
+        }
+
+        if shape.is_empty() {
+            self.error(
+                SemanticErrorKind::InvalidTensorShapeArguments { function },
+                call.span,
+            );
+
+            return Type::Error;
+        }
+
+        let elements = shape
+            .iter()
+            .fold(1usize, |total, d| total.saturating_mul(*d));
+
+        if elements > MAX_CREATED_TENSOR_ELEMENTS {
+            self.error(
+                SemanticErrorKind::TensorTooLarge {
+                    elements,
+                    limit: MAX_CREATED_TENSOR_ELEMENTS,
+                },
+                call.span,
+            );
+
+            return Type::Error;
+        }
+
+        Type::Tensor(shape)
     }
 
     // `length(xs)` accepts any array and gives an i32.

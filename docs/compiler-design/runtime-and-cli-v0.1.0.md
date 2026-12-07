@@ -113,7 +113,7 @@ Operan dan argumen fungsi dievaluasi dari kiri ke kanan. Nilai sebuah deklarasi 
 ### 5.7. Keterbatasan yang diketahui
 
 - **Konstanta atau fungsi dipakai sebelum didefinisikan saat berjalan.** Fungsi dapat dipanggil sebelum definisinya, tetapi konstanta `define` baru ada setelah barisnya berjalan. Memanggil fungsi yang memakai konstanta sebelum baris `define` konstanta itu dieksekusi menghasilkan `UninitializedName`. Name resolution tidak mendeteksinya karena memeriksa teks, bukan urutan eksekusi.
-- Belum ada input (membaca dari pengguna) atau operasi file. Satu-satunya fungsi bawaan adalah `length`.
+- Belum ada input (membaca dari pengguna) atau operasi file. Fungsi bawaan: `length`, `zeros`, `ones`, `transpose`, `sum`, `relu`, `exp`.
 
 ### 5.8. Array
 
@@ -128,6 +128,7 @@ Operan dan argumen fungsi dievaluasi dari kiri ke kanan. Nilai sebuah deklarasi 
 - Di runtime tensor adalah `Value::Array` bersarang yang berisi `F32`; shape sudah dijamin oleh type checker. Karena itu semantik nilai, indeks, `set t[i][j]`, `length`, iterasi, `==`/`!=`, dan format `show` sama dengan array: `[[1.0, 2.0], [3.0, 4.0]]`.
 - `+ - * /` berjalan elementwise secara rekursif dengan aturan IEEE f32 (pembagian dengan nol menghasilkan `inf`/`NaN`, bukan error). Tensor dengan skalar memakai skalar itu untuk setiap elemen, dan urutan operand dipertahankan (`1.0 / v`). Unary `-` membalik setiap elemen.
 - `@` menghitung `out[i][j] = sum_p a[i][p] * b[p][j]`; penjumlahan dilakukan berurutan menurut `p` mulai dari `0.0`, sehingga hasilnya deterministik. Operasi berantai (`a @ b @ c`) dihitung dari kiri.
+- **Fungsi bawaan.** `zeros(d1, ...)` dan `ones(d1, ...)` membuat tensor baru setiap kali dipanggil. `transpose` menukar baris dan kolom matriks 2-D. `sum` menjumlahkan semua elemen berurutan menurut baris (row-major) mulai dari `0.0`, sehingga hasilnya deterministik. `relu(x)` adalah `0.0` bila `x < 0.0` dan `x` selain itu, jadi `NaN` tetap `NaN` dan `-0.0` tetap `-0.0`. `exp` memakai `f32::exp` dari pustaka standar Rust; `exp(1000.0)` adalah `inf` dan `exp(-1000.0)` adalah `0.0`. Hasil `exp` untuk argumen biasa dapat berbeda pada bit terakhir antar platform karena bergantung pada pustaka matematika sistem.
 - Shape yang tidak cocok tidak pernah sampai ke interpreter; bila terjadi, itu adalah `Internal`. Satu-satunya error runtime khusus tensor adalah `IndexOutOfBounds` untuk indeks non-literal.
 - Interpreter menelusuri AST secara langsung dan belum dioptimalkan; program dengan loop jutaan iterasi akan lambat.
 

@@ -79,6 +79,13 @@ let a: Tensor[f32, 2, 2] be [[1.0, 2.0], [3.0, 4.0]]
 let b: Tensor[f32, 2, 2] be [[0.0, 1.0], [1.0, 0.0]]
 show a @ b
 show a * 2.0 + b
+
+# Fungsi bawaan ML
+show zeros(1, 2)             # [[0.0, 0.0]]
+show transpose(a)            # [[1.0, 3.0], [2.0, 4.0]]
+show sum(a)                  # 10.0
+show relu(a - 2.0)           # [[0.0, 0.0], [1.0, 2.0]]
+show exp(0.0)                # 1.0
 ```
 
 Poin utama:
@@ -89,6 +96,7 @@ Poin utama:
 - **Blok** dibentuk dengan titik dua dan indentasi (spasi atau tab, tidak boleh dicampur).
 - **Array dan tensor** punya semantik nilai: `let b be a` menyalin. Indeks mulai dari 0 dan
   indeks di luar batas adalah error.
+- **Fungsi bawaan:** `length`, `zeros(2, 3)` dan `ones(2, 3)` (dimensi harus literal bulat agar shape diketahui sebelum program berjalan), `transpose`, `sum`, `relu`, dan `exp`. Program boleh menyembunyikan nama-nama ini dengan mendefinisikan fungsinya sendiri.
 - **Tensor** mendukung `+ - * /` elementwise (dengan tensor lain ber-shape sama atau dengan `f32`)
   dan `@` untuk perkalian matriks. `a @ a` pada tensor 2x3 ditolak saat kompilasi.
 - **Error** ditampilkan dengan kutipan baris dan penanda posisi, dan semua error sintaks
@@ -107,7 +115,7 @@ found 1 error in main.mlg
 Perbandingan sintaks dengan Python, JavaScript, Rust, dan Go ada di bagian [MeliLang dibandingkan bahasa lain](#melilang-dibandingkan-bahasa-lain).
 
 Contoh lengkap ada di folder [`examples/`](examples): `hello`, `factorial`, `fizzbuzz`,
-`arrays` (bubble sort), `tensors` (satu lapisan linear), dan `training` (gradient descent).
+`arrays` (bubble sort), `tensors` (satu lapisan linear), `ml_builtins` (forward pass dengan `relu`, `exp`, `sum`), dan `training` (gradient descent).
 
 ## MeliLang dibandingkan bahasa lain
 
@@ -700,7 +708,8 @@ CI (GitHub Actions) menjalankan ketiganya, lalu menjalankan semua program di `ex
 | 8 | tensor dan `@` | selesai |
 | 9 | pemulihan error di parser | selesai |
 | 10 | README, CI, rapi-rapi | selesai |
-| 11 | fungsi bawaan ML (`zeros`, `ones`, `transpose`, `sum`, `relu`, `exp`) | tahap berikutnya |
+| 11 | fungsi bawaan ML (`zeros`, `ones`, `transpose`, `sum`, `relu`, `exp`) | selesai |
+| 12 | break and continue | tahap berikutnya |
 
 ## Lisensi
 

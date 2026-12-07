@@ -24,7 +24,17 @@ pub fn run_program(program: &Program, output: &mut dyn Write) -> Result<()> {
     // Built-in functions live in a scope outside the program's, so a program can hide them.
     let prelude = Scope::new(None);
 
-    prelude.declare("length", Binding::Builtin(BuiltinFunction::Length));
+    for (name, builtin) in [
+        ("length", BuiltinFunction::Length),
+        ("zeros", BuiltinFunction::Zeros),
+        ("ones", BuiltinFunction::Ones),
+        ("transpose", BuiltinFunction::Transpose),
+        ("sum", BuiltinFunction::Sum),
+        ("relu", BuiltinFunction::Relu),
+        ("exp", BuiltinFunction::Exp),
+    ] {
+        prelude.declare(name, Binding::Builtin(builtin));
+    }
 
     let globals = Scope::new(Some(prelude));
 
@@ -48,8 +58,8 @@ fn error(kind: RuntimeErrorKind, span: Span) -> RuntimeError {
 }
 
 impl<'o> Interpreter<'o> {
-    // Runs a list of statements in `scope`. Functions are declared first,
-    // so they can be called before their definition.
+    // Runs a list of statements in `scope`. 
+    // Functions are declared first, so they can be called before their definition.
     fn exec_block<'a>(
         &mut self,
         statements: &'a [Statement],
@@ -366,6 +376,9 @@ impl<'o> Interpreter<'o> {
             Some(Binding::Builtin(BuiltinFunction::Length)) => {
                 return self.eval_length(node, scope);
             }
+            Some(Binding::Builtin(builtin)) => {
+                return self.eval_tensor_builtin(builtin, node, scope);
+            }
             _ => return Err(internal("the callee is not a function", callee.span)),
         };
 
@@ -408,6 +421,60 @@ impl<'o> Interpreter<'o> {
 }
 
 impl<'o> Interpreter<'o> {
+    // `zeros`, `ones`, `transpose`, `sum`, `relu` and `exp`. 
+    // The checker has already fixed the argument count and kinds, so a mismatch here is an interpreter bug.
+    fn eval_tensor_builtin<'a>(
+        &mut self,
+        builtin: BuiltinFunction,
+        node: &'a FunctionCall,
+        scope: &Rc<Scope<'a>>,
+    ) -> Result<Value> {
+        let mut arguments = Vec::with_capacity(node.arguments.len());
+
+        for argument in &node.arguments {
+            arguments.push(self.eval(argument, scope)?);
+        }
+
+        let bad = || internal("invalid arguments for a built-in function", node.span);
+
+        match (builtin, &arguments[..]) {
+            (BuiltinFunction::Zeros | BuiltinFunction::Ones, dimensions)
+                if !dimensions.is_empty() =>
+            {
+                let fill = if builtin == BuiltinFunction::Ones {
+                    1.0
+                } else {
+                    0.0
+                };
+                let mut shape = Vec::with_capacity(dimensions.len());
+
+                for dimension in dimensions {
+                    match dimension {
+                        Value::I32(value) if *value >= 1 => shape.push(*value as usize),
+                        _ => return Err(bad()),
+                    }
+                }
+
+                Ok(filled_tensor(&shape, fill))
+            }
+            (BuiltinFunction::Transpose, [matrix]) => transpose(matrix).ok_or_else(bad),
+            (BuiltinFunction::Sum, [tensor]) => {
+                let mut total = 0.0_f32;
+
+                if !add_all(tensor, &mut total) {
+                    return Err(bad());
+                }
+
+                Ok(Value::F32(total))
+            }
+            (BuiltinFunction::Relu, [value]) => {
+                map_tensor(value, &|x| if x < 0.0 { 0.0 } else { x }).ok_or_else(bad)
+            }
+            (BuiltinFunction::Exp, [value]) => map_tensor(value, &f32::exp).ok_or_else(bad),
+            _ => Err(bad()),
+        }
+    }
+
     // `length(xs)`
     fn eval_length<'a>(&mut self, node: &'a FunctionCall, scope: &Rc<Scope<'a>>) -> Result<Value> {
         let [argument] = &node.arguments[..] else {
@@ -538,9 +605,9 @@ fn float_operation(operator: BinaryOperator, a: f32, b: f32) -> f32 {
     }
 }
 
-// f32 arithmetic, applied elementwise when either side is a tensor. A tensor and
-// an f32 combine by using the f32 for every element. Shapes were checked before
-// the program ran, so a mismatch here is an interpreter bug.
+// f32 arithmetic, applied elementwise when either side is a tensor. 
+// A tensor and an f32 combine by using the f32 for every element. 
+// Shapes were checked before the program ran, so a mismatch here is an interpreter bug.
 fn tensor_operation(
     operator: BinaryOperator,
     left: &Value,
@@ -582,15 +649,56 @@ fn tensor_operation(
 }
 
 fn negate_tensor(value: &Value) -> Option<Value> {
+    map_tensor(value, &|x| -x)
+}
+
+// Applies a function to an f32, or to every element of a tensor.
+fn map_tensor(value: &Value, function: &dyn Fn(f32) -> f32) -> Option<Value> {
     match value {
-        Value::F32(x) => Some(Value::F32(-x)),
+        Value::F32(x) => Some(Value::F32(function(*x))),
         Value::Array(items) => items
             .iter()
-            .map(negate_tensor)
+            .map(|item| map_tensor(item, function))
             .collect::<Option<Vec<Value>>>()
             .map(|items| Value::Array(Rc::new(items))),
         _ => None,
     }
+}
+
+// A tensor of the given shape with every element equal to `fill`.
+fn filled_tensor(shape: &[usize], fill: f32) -> Value {
+    match shape.split_first() {
+        None => Value::F32(fill),
+        Some((first, rest)) => Value::Array(Rc::new(
+            (0..*first).map(|_| filled_tensor(rest, fill)).collect(),
+        )),
+    }
+}
+
+// Adds every element, in row-major order, to the running total. 
+// The fixed order makes the result the same on every run.
+fn add_all(value: &Value, total: &mut f32) -> bool {
+    match value {
+        Value::F32(x) => {
+            *total += *x;
+
+            true
+        }
+        Value::Array(items) => items.iter().all(|item| add_all(item, total)),
+        _ => false,
+    }
+}
+
+// Swaps the rows and columns of a 2-D tensor.
+fn transpose(value: &Value) -> Option<Value> {
+    let rows = matrix_rows(value)?;
+    let columns = rows.first()?.len();
+
+    let result = (0..columns)
+        .map(|j| Value::Array(Rc::new(rows.iter().map(|row| Value::F32(row[j])).collect())))
+        .collect();
+
+    Some(Value::Array(Rc::new(result)))
 }
 
 // The rows of a 2-D tensor as plain numbers.
@@ -613,8 +721,8 @@ fn matrix_rows(value: &Value) -> Option<Vec<Vec<f32>>> {
         .collect()
 }
 
-// `(m, k) @ (k, n)` gives `(m, n)`. Each cell adds its products in order of the
-// inner index, so the result is the same on every run.
+// `(m, k) @ (k, n)` gives `(m, n)`. 
+// Each cell adds its products in order of the inner index, so the result is the same on every run.
 fn matrix_multiply(left: &Value, right: &Value, span: Span) -> Result<Value> {
     let (Some(a), Some(b)) = (matrix_rows(left), matrix_rows(right)) else {
         return Err(internal("`@` needs two 2-dimensional tensors", span));

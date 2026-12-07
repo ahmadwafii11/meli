@@ -77,6 +77,19 @@ pub enum SemanticErrorKind {
         left: Type,
         right: Type,
     },
+    // `zeros` or `ones` called without dimensions written out as positive whole numbers.
+    InvalidTensorShapeArguments {
+        function: &'static str,
+    },
+    TensorTooLarge {
+        elements: usize,
+        limit: usize,
+    },
+    // An argument of a tensor function that is not a tensor (or f32) of the needed kind.
+    ExpectedTensor {
+        found: Type,
+        needs: &'static str,
+    },
     EmptyArrayLiteral,
     // An array of ranges, which are not stored.
     InvalidElementType {
@@ -234,6 +247,17 @@ impl fmt::Display for SemanticErrorKind {
                         "operator `@` needs two 2-dimensional tensors, found {left} and {right}"
                     ),
                 }
+            }
+            SemanticErrorKind::InvalidTensorShapeArguments { function } => write!(
+                f,
+                "`{function}` needs its dimensions written as positive whole numbers, as in `{function}(2, 3)`"
+            ),
+            SemanticErrorKind::TensorTooLarge { elements, limit } => write!(
+                f,
+                "a tensor made here would have {elements} elements; the limit is {limit}"
+            ),
+            SemanticErrorKind::ExpectedTensor { found, needs } => {
+                write!(f, "expected {needs}, found {found}")
             }
             SemanticErrorKind::EmptyArrayLiteral => write!(
                 f,

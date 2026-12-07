@@ -1251,3 +1251,160 @@ fn test_tensor_errors_do_not_cascade() {
         vec![SemanticErrorKind::InvalidTensorDimension]
     );
 }
+
+// ----------------------------------------------------------
+// ML built-ins: zeros, ones, transpose, sum, relu, exp
+// ----------------------------------------------------------
+
+#[test]
+fn test_zeros_and_ones_give_a_tensor_of_the_written_shape() {
+    ok("let z: Tensor[f32, 2, 3] be zeros(2, 3)\n");
+    ok("let o: Tensor[f32, 4] be ones(4)\n");
+    ok("let c: Tensor[f32, 2, 2, 2] be ones(2, 2, 2)\n");
+    // The shape is known without an annotation.
+    ok("let z be zeros(2, 3)\nlet t: Tensor[f32, 3, 2] be transpose(z)\n");
+    assert_eq!(
+        kinds("let z: Tensor[f32, 3, 2] be zeros(2, 3)\n"),
+        vec![mismatch(tensor(&[3, 2]), tensor(&[2, 3]))]
+    );
+}
+
+#[test]
+fn test_zeros_and_ones_need_literal_positive_dimensions() {
+    for source in [
+        "let z be zeros()\n",
+        "let n be 2\nlet z be zeros(n, 2)\n",
+        "let z be ones(1.5)\n",
+        "let z be ones(2 + 1)\n",
+    ] {
+        assert!(
+            matches!(
+                kinds(source)[..],
+                [SemanticErrorKind::InvalidTensorShapeArguments { .. }]
+            ),
+            "source: {source:?}"
+        );
+    }
+
+    assert_eq!(
+        kinds("let z be zeros(0, 2)\n"),
+        vec![SemanticErrorKind::InvalidTensorDimension]
+    );
+    assert_eq!(
+        kinds("let z be zeros(-1)\n"),
+        vec![SemanticErrorKind::InvalidTensorDimension]
+    );
+}
+
+#[test]
+fn test_zeros_has_a_size_limit() {
+    ok("let z be zeros(1024, 1024)\n");
+    assert!(matches!(
+        kinds("let z be zeros(1025, 1024)\n")[..],
+        [SemanticErrorKind::TensorTooLarge { .. }]
+    ));
+    // The product cannot overflow.
+    assert!(matches!(
+        kinds("let z be ones(2147483647, 2147483647, 2147483647)\n")[..],
+        [SemanticErrorKind::TensorTooLarge { .. }]
+    ));
+}
+
+#[test]
+fn test_transpose_swaps_the_dimensions() {
+    ok(&format!("{A23}let t: Tensor[f32, 3, 2] be transpose(a)\n"));
+    ok(&format!(
+        "{A23}let r: Tensor[f32, 2, 2] be a @ transpose(a)\n"
+    ));
+    assert_eq!(
+        kinds("let t be transpose(ones(3))\n"),
+        vec![SemanticErrorKind::ExpectedTensor {
+            found: tensor(&[3]),
+            needs: "a 2-dimensional tensor"
+        }]
+    );
+    assert_eq!(
+        kinds("let t be transpose(1.0)\n"),
+        vec![SemanticErrorKind::ExpectedTensor {
+            found: Type::F32,
+            needs: "a 2-dimensional tensor"
+        }]
+    );
+}
+
+#[test]
+fn test_sum_gives_an_f32() {
+    ok(&format!("{A23}let s: f32 be sum(a)\n"));
+    ok("let s: f32 be sum(ones(2, 2, 2))\n");
+    assert_eq!(
+        kinds("let s be sum(1.0)\n"),
+        vec![SemanticErrorKind::ExpectedTensor {
+            found: Type::F32,
+            needs: "a tensor"
+        }]
+    );
+    assert_eq!(
+        kinds("let xs: Array[f32, 2] be [1.0, 2.0]\nlet s be sum(xs)\n"),
+        vec![SemanticErrorKind::ExpectedTensor {
+            found: array(Type::F32, 2),
+            needs: "a tensor"
+        }]
+    );
+}
+
+#[test]
+fn test_relu_and_exp_keep_the_type() {
+    for function in ["relu", "exp"] {
+        ok(&format!("let x: f32 be {function}(1.5)\n"));
+        ok(&format!("{A23}let t: Tensor[f32, 2, 3] be {function}(a)\n"));
+        assert_eq!(
+            kinds(&format!("let x be {function}(1)\n")),
+            vec![SemanticErrorKind::ExpectedTensor {
+                found: Type::I32,
+                needs: "an f32 or a tensor"
+            }],
+            "function: {function}"
+        );
+    }
+}
+
+#[test]
+fn test_builtins_can_be_combined() {
+    ok(&format!(
+        "{A23}{B32}let y: Tensor[f32, 2, 2] be relu(a @ b + ones(2, 2))\nlet total: f32 be sum(exp(y)) / 2.0\n"
+    ));
+}
+
+#[test]
+fn test_builtin_errors_do_not_cascade() {
+    // The bad argument is one error; the result still has a usable type.
+    assert_eq!(
+        kinds("let t: Tensor[f32, 2, 2] be transpose(1.0)\nlet s: f32 be sum(t)\n").len(),
+        1
+    );
+    assert_eq!(kinds("let s: f32 be sum(1)\n").len(), 1);
+}
+
+#[test]
+fn test_a_program_may_hide_a_builtin() {
+    ok("define function sum(a: i32, b: i32) returns i32:\n    return a + b\nlet x: i32 be sum(1, 2)\n");
+    ok("let relu be 5\nlet y: i32 be relu\n");
+}
+
+#[test]
+fn test_new_builtins_check_their_argument_count_in_name_resolution() {
+    let errors = melilang::semantic::analyze(
+        &melilang::parser::parse("let s be sum(ones(2), ones(2))\n").unwrap(),
+    )
+    .unwrap_err();
+
+    assert_eq!(errors.len(), 1);
+    assert!(matches!(
+        errors[0].kind,
+        SemanticErrorKind::WrongArgumentCount {
+            expected: 1,
+            found: 2,
+            ..
+        }
+    ));
+}
