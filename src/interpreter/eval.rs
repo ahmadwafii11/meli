@@ -16,6 +16,10 @@ type Result<T> = std::result::Result<T, RuntimeError>;
 enum Flow {
     Normal,
     Return(Value),
+
+    // `break` and `continue` travel up to the innermost loop.
+    Break,
+    Continue,
 }
 
 pub fn run_program(program: &Program, output: &mut dyn Write) -> Result<()> {
@@ -45,8 +49,7 @@ pub fn run_program(program: &Program, output: &mut dyn Write) -> Result<()> {
 
 struct Interpreter<'o> {
     output: &'o mut dyn Write,
-    // The number of function calls currently in progress.
-    depth: usize,
+    depth: usize, // The number of function calls currently in progress.
 }
 
 fn internal(message: &'static str, span: Span) -> RuntimeError {
@@ -78,8 +81,9 @@ impl<'o> Interpreter<'o> {
         }
 
         for statement in statements {
-            if let Flow::Return(value) = self.exec_statement(statement, scope)? {
-                return Ok(Flow::Return(value));
+            match self.exec_statement(statement, scope)? {
+                Flow::Normal => {}
+                other => return Ok(other), // Return, Break and Continue end the block and go on to the caller.
             }
         }
 
@@ -125,21 +129,20 @@ impl<'o> Interpreter<'o> {
                     // A range is walked number by number, never stored.
                     Value::Range { start, end } => {
                         for number in start..end {
-                            if let Flow::Return(value) =
-                                self.exec_iteration(node, Value::I32(number), scope)?
-                            {
-                                return Ok(Flow::Return(value));
+                            match self.exec_iteration(node, Value::I32(number), scope)? {
+                                Flow::Normal | Flow::Continue => {}
+                                Flow::Break => break,
+                                Flow::Return(value) => return Ok(Flow::Return(value)),
                             }
                         }
                     }
-                    // Holding the array keeps what the loop visits fixed, even if the
-                    // body changes the variable: the first change makes a private copy.
+                    // Holding the array keeps what the loop visits fixed, even if the body changes the variable: the first change makes a private copy.
                     Value::Array(items) => {
                         for item in items.iter() {
-                            if let Flow::Return(value) =
-                                self.exec_iteration(node, item.clone(), scope)?
-                            {
-                                return Ok(Flow::Return(value));
+                            match self.exec_iteration(node, item.clone(), scope)? {
+                                Flow::Normal | Flow::Continue => {}
+                                Flow::Break => break,
+                                Flow::Return(value) => return Ok(Flow::Return(value)),
                             }
                         }
                     }
@@ -155,11 +158,15 @@ impl<'o> Interpreter<'o> {
                 while self.eval_bool(&node.condition, scope)? {
                     let inner = Scope::new(Some(scope.clone()));
 
-                    if let Flow::Return(value) = self.exec_block(&node.body.statements, &inner)? {
-                        return Ok(Flow::Return(value));
+                    match self.exec_block(&node.body.statements, &inner)? {
+                        Flow::Normal | Flow::Continue => {}
+                        Flow::Break => break,
+                        Flow::Return(value) => return Ok(Flow::Return(value)),
                     }
                 }
             }
+            Statement::Break(_) => return Ok(Flow::Break),
+            Statement::Continue(_) => return Ok(Flow::Continue),
             Statement::Return(node) => {
                 let value = match &node.value {
                     Some(expression) => self.eval(expression, scope)?,
@@ -416,6 +423,10 @@ impl<'o> Interpreter<'o> {
         match flow? {
             Flow::Return(value) => Ok(value),
             Flow::Normal => Ok(Value::Unit),
+            // Name resolution does not let a loop statement leave its function.
+            Flow::Break | Flow::Continue => {
+                Err(internal("`break` or `continue` outside a loop", node.span))
+            }
         }
     }
 }

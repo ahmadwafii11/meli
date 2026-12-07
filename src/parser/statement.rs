@@ -1,4 +1,5 @@
 use super::{ParseError, ParseErrorKind, Parser};
+
 use crate::ast::*;
 use crate::lexer::TokenKind;
 
@@ -18,6 +19,8 @@ impl Parser {
             TokenKind::Show => self.parse_show(),
             TokenKind::Use => self.parse_import(),
             TokenKind::Return => self.parse_return(),
+            TokenKind::Break => self.parse_break(),
+            TokenKind::Continue => self.parse_continue(),
             TokenKind::When => self.parse_conditional(),
             TokenKind::Repeat => self.parse_loop(),
             TokenKind::Otherwise => Err(self.error_here(
@@ -147,6 +150,30 @@ impl Parser {
         self.expect_newline()?;
 
         Ok(Statement::Import(ImportStatement { path, span }))
+    }
+
+    fn parse_break(&mut self) -> Result<Statement, ParseError> {
+        let start = self.start_position();
+
+        self.advance(); // break
+
+        let span = self.span_from(start);
+
+        self.expect_newline()?;
+
+        Ok(Statement::Break(BreakStatement { span }))
+    }
+
+    fn parse_continue(&mut self) -> Result<Statement, ParseError> {
+        let start = self.start_position();
+
+        self.advance(); // continue
+
+        let span = self.span_from(start);
+
+        self.expect_newline()?;
+
+        Ok(Statement::Continue(ContinueStatement { span }))
     }
 
     fn parse_return(&mut self) -> Result<Statement, ParseError> {

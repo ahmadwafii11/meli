@@ -149,6 +149,8 @@ pub fn stmt(s: &Statement) -> String {
             Some(v) => format!("(return {})", expr(v)),
             None => "(return)".to_string(),
         },
+        Statement::Break(_) => "(break)".to_string(),
+        Statement::Continue(_) => "(continue)".to_string(),
         Statement::Show(s) => format!("(show {})", expr(&s.value)),
         Statement::Import(i) => {
             let path: Vec<&str> = i.path.iter().map(|p| p.name.as_str()).collect();

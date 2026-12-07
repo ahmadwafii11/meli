@@ -25,6 +25,8 @@ pub enum SemanticErrorKind {
         name: String,
     },
     ReturnOutsideFunction,
+    BreakOutsideLoop,
+    ContinueOutsideLoop,
     // A function body uses a `let`/`var` declared outside the function.
     OuterVariableInFunction {
         name: String,
@@ -189,6 +191,12 @@ impl fmt::Display for SemanticErrorKind {
             }
             SemanticErrorKind::ReturnOutsideFunction => {
                 write!(f, "`return` is only allowed inside a function")
+            }
+            SemanticErrorKind::BreakOutsideLoop => {
+                write!(f, "`break` is only allowed inside a loop")
+            }
+            SemanticErrorKind::ContinueOutsideLoop => {
+                write!(f, "`continue` is only allowed inside a loop")
             }
             SemanticErrorKind::OuterVariableInFunction { name } => write!(
                 f,

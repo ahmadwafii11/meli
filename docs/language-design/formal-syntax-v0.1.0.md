@@ -128,6 +128,8 @@ statement =
     | for_statement
     | while_statement
     | return_statement
+    | break_statement
+    | continue_statement
     | show_statement
     | import_statement
     | expression_statement ;
@@ -434,6 +436,37 @@ return
 ```
 
 Validasi apakah return berada di dalam fungsi dilakukan pada semantic analysis.
+
+### 4.10.1. Break dan Continue
+
+Grammar:
+
+```ebnf
+break_statement =
+    Break,
+    Newline ;
+
+continue_statement =
+    Continue,
+    Newline ;
+```
+
+Contoh:
+
+```meli
+repeat for each i in 0..10:
+    when i is equal to 2:
+        continue
+    when i is equal to 5:
+        break
+    show i
+```
+
+- `break` mengakhiri perulangan terdalam yang melingkupinya; eksekusi lanjut setelah perulangan itu.
+- `continue` melompat ke putaran berikutnya dari perulangan terdalam. Pada `repeat while`, kondisi dievaluasi lagi.
+- Keduanya berdiri sendiri dalam satu baris dan tidak menerima argumen atau label.
+- Validasi bahwa keduanya berada di dalam perulangan dilakukan pada semantic analysis. Sebuah perulangan tidak menembus definisi fungsi di dalamnya.
+- `break` dan `continue` adalah reserved keyword; keduanya tidak boleh dipakai sebagai nama.
 
 ### 4.11. Show Statement
 

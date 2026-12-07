@@ -305,6 +305,8 @@ impl Checker {
                 self.in_scope(false, |this| this.check_statements(&node.body.statements));
             }
             Statement::Return(node) => self.check_return(node),
+            // Where they may appear is checked during name resolution.
+            Statement::Break(_) | Statement::Continue(_) => {}
             Statement::Show(node) => {
                 self.value_type(&node.value);
             }

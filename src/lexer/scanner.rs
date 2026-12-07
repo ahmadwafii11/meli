@@ -534,6 +534,8 @@ impl<'src> Lexer<'src> {
     }
 
     // Scans an operator or delimiter.
+    // Multi-character symbols (`->` and `..`) are recognized before their
+    // shorter prefixes (`-` and `.`), following lexical rule 6 of the Token Specification.
     fn scan_symbol(&mut self) -> Token {
         let start = self.cursor.position();
 
@@ -594,6 +596,8 @@ impl<'src> Lexer<'src> {
             "when" => TokenKind::When,
             "otherwise" => TokenKind::Otherwise,
             "return" => TokenKind::Return,
+            "break" => TokenKind::Break,
+            "continue" => TokenKind::Continue,
             "show" => TokenKind::Show,
             "use" => TokenKind::Use,
             "repeat" => TokenKind::Repeat,
@@ -625,6 +629,10 @@ impl<'src> Lexer<'src> {
         })
     }
 
+    // Ends the token stream.
+    // If the last line has code but no line break, a synthetic Newline (empty lexeme, empty span at the end of the source) closes that logical line.
+    // Then one Dedent is produced for every indentation level still open, and finally Eof. 
+    // Eof keeps being returned on later calls.
     fn finish_eof(&mut self) -> Token {
         if !self.at_line_start {
             self.at_line_start = true;
@@ -684,8 +692,7 @@ pub fn tokenize_recovering(source: &str) -> (Vec<Token>, Vec<LexerError>) {
     }
 }
 
-// Scans the whole source. 
-// The result always ends with an Eof token.
+// Scans the whole source. The result always ends with an Eof token.
 // The first lexical error stops scanning and is returned.
 pub fn tokenize(source: &str) -> Result<Vec<Token>, LexerError> {
     let mut lexer = Lexer::new(source);

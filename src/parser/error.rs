@@ -89,6 +89,8 @@ pub fn describe_token_kind(kind: TokenKind) -> &'static str {
         When => "`when`",
         Otherwise => "`otherwise`",
         Return => "`return`",
+        Break => "`break`",
+        Continue => "`continue`",
         Show => "`show`",
         Use => "`use`",
         Repeat => "`repeat`",

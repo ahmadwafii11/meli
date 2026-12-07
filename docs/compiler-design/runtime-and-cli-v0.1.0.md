@@ -104,6 +104,7 @@ Operan dan argumen fungsi dievaluasi dari kiri ke kanan. Nilai sebuah deklarasi 
 - Statement tingkat atas berjalan berurutan dari atas ke bawah. Tidak ada fungsi `main`.
 - `repeat for each i in a..b` menjalankan `i` dari `a` sampai `b - 1`. Range kosong (`a >= b`) tidak menjalankan badan loop. Batas range dievaluasi sekali, sebelum loop mulai.
 - `return` mengakhiri fungsi dari kedalaman blok atau loop mana pun.
+- `break` mengakhiri perulangan terdalam, dan `continue` melanjutkan ke putaran berikutnya. Pada `repeat for each` atas range atau array ia melanjutkan ke elemen berikutnya; pada `repeat while` kondisi dievaluasi lagi. Keduanya dapat berada di dalam `when` atau `otherwise` dan berpindah ke atas melalui blok-blok itu hingga mencapai perulangan. Perulangan range tetap lazy, jadi `break` pada `0..2000000000` selesai seketika. Name resolution menjamin keduanya tidak pernah keluar dari fungsi; bila terjadi, itu adalah `internal error`.
 
 ### 5.6. Pemanggilan fungsi
 

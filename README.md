@@ -459,20 +459,24 @@ for n > 0 {
 }
 ```
 
-**`while true`.** MeliLang belum punya `break` dan `continue`, jadi pola `while True: ... break`
-tidak bisa dipakai. Gunakan variabel penanda sebagai kondisi:
+**`while true`, `break`, dan `continue`.** Namanya sama dengan di Python, JavaScript, Rust, dan Go.
+`break` keluar dari perulangan terdalam, `continue` lanjut ke putaran berikutnya:
 
 **MeliLang**
 ```text
-var running be true
 var tries be 0
 
-repeat while running:
+repeat while true:
     set tries to tries + 1
     when tries is equal to 3:
-        set running to false
+        break
 
 show tries               # 3
+
+repeat for each i in 0..6:
+    when i % 2 is equal to 0:
+        continue
+    show i               # 1, 3, 5
 ```
 
 **Python**
@@ -484,9 +488,9 @@ while True:
         break
 ```
 
-Di dalam fungsi, `return` juga menghentikan perulangan.
+Keduanya hanya berlaku untuk perulangan terdalam dan tidak punya label. Di luar perulangan, keduanya adalah error saat kompilasi. Di dalam fungsi, `return` juga menghentikan perulangan.
 
-### Fungsi (function)
+### Fungsi
 
 **MeliLang**
 ```text
@@ -660,7 +664,6 @@ eksternal, dan bentuknya baru dicek saat berjalan.
 
 ### Yang belum terdapat di MeliLang
 
-- `break` dan `continue`.
 - Menggabungkan string (`"a" + "b"`) dan interpolasi string.
 - Input dari pengguna dan operasi file.
 - Array berukuran dinamis (`append`), array kosong, dan tipe `List`, `Option`, `Result`.
@@ -709,7 +712,7 @@ CI (GitHub Actions) menjalankan ketiganya, lalu menjalankan semua program di `ex
 | 9 | pemulihan error di parser | selesai |
 | 10 | README, CI, rapi-rapi | selesai |
 | 11 | fungsi bawaan ML (`zeros`, `ones`, `transpose`, `sum`, `relu`, `exp`) | selesai |
-| 12 | break and continue | tahap berikutnya |
+| 12 | `break` dan `continue` | selesai |
 
 ## Lisensi
 

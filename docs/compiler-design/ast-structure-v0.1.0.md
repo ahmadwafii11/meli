@@ -129,6 +129,8 @@ pub enum Statement {
     ForLoop(ForLoop),
     WhileLoop(WhileLoop),
     Return(ReturnStatement),
+    Break(BreakStatement),
+    Continue(ContinueStatement),
     Show(ShowStatement),
     Import(ImportStatement),
     Expression(ExpressionStatement),
@@ -401,6 +403,29 @@ Struktur:
 ```rust
 pub struct ReturnStatement {
     pub value: Option<Expression>,
+    pub span: Span,
+}
+```
+
+### 4.9.1. Break dan Continue Statement
+
+Digunakan di dalam perulangan. Keduanya tidak membawa data selain posisinya.
+
+Contoh:
+
+```meli
+break
+continue
+```
+
+Struktur:
+
+```rust
+pub struct BreakStatement {
+    pub span: Span,
+}
+
+pub struct ContinueStatement {
     pub span: Span,
 }
 ```
@@ -1067,7 +1092,7 @@ Urutan implementasi Parser dan AST:
 8. Conditional.
 9. Function Definition dan Function Call.
 10. For Loop dan While Loop.
-11. Return, Show, dan Import.
+11. Return, Break, Continue, Show, dan Import.
 12. Array dan Range Expression.
 13. Type Expression.
 14. Parser Error Recovery.

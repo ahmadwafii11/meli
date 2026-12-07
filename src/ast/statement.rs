@@ -18,6 +18,8 @@ pub enum Statement {
     ForLoop(ForLoop),
     WhileLoop(WhileLoop),
     Return(ReturnStatement),
+    Break(BreakStatement),
+    Continue(ContinueStatement),
     Show(ShowStatement),
     Import(ImportStatement),
     Expression(ExpressionStatement),
@@ -34,6 +36,8 @@ impl Statement {
             Statement::ForLoop(node) => node.span,
             Statement::WhileLoop(node) => node.span,
             Statement::Return(node) => node.span,
+            Statement::Break(node) => node.span,
+            Statement::Continue(node) => node.span,
             Statement::Show(node) => node.span,
             Statement::Import(node) => node.span,
             Statement::Expression(node) => node.span,
@@ -117,6 +121,18 @@ pub struct ForLoop {
 pub struct WhileLoop {
     pub condition: Expression,
     pub body: Block,
+    pub span: Span,
+}
+
+// `break`: leaves the innermost loop.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BreakStatement {
+    pub span: Span,
+}
+
+// `continue`: goes on with the next round of the innermost loop.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ContinueStatement {
     pub span: Span,
 }
 

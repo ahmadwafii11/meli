@@ -29,6 +29,7 @@ pub fn analyze(program: &Program) -> Result<(), Vec<SemanticError>> {
         scopes: ScopeStack::new(),
         errors: Vec::new(),
         function_depth: 0,
+        loop_depth: 0,
     };
 
     resolver.scopes.push(false);
@@ -69,6 +70,7 @@ struct Resolver {
     scopes: ScopeStack<Symbol>,
     errors: Vec<SemanticError>,
     function_depth: usize,
+    loop_depth: usize, // How many loops enclose the statement being visited, within the current function.
 }
 
 impl Resolver {
@@ -156,14 +158,28 @@ impl Resolver {
             }
             Statement::ForLoop(node) => {
                 self.visit_expression(&node.iterable);
+                self.loop_depth += 1;
                 self.in_scope(false, |this| {
                     this.declare(&node.variable, SymbolKind::Variable { mutable: false });
                     this.visit_statements(&node.body.statements);
                 });
+                self.loop_depth -= 1;
             }
             Statement::WhileLoop(node) => {
                 self.visit_expression(&node.condition);
+                self.loop_depth += 1;
                 self.in_scope(false, |this| this.visit_statements(&node.body.statements));
+                self.loop_depth -= 1;
+            }
+            Statement::Break(node) => {
+                if self.loop_depth == 0 {
+                    self.error(SemanticErrorKind::BreakOutsideLoop, node.span);
+                }
+            }
+            Statement::Continue(node) => {
+                if self.loop_depth == 0 {
+                    self.error(SemanticErrorKind::ContinueOutsideLoop, node.span);
+                }
             }
             Statement::Return(node) => {
                 if self.function_depth == 0 {
@@ -187,9 +203,13 @@ impl Resolver {
                 this.declare(&parameter.name, SymbolKind::Variable { mutable: false });
             }
 
+            // A loop around the definition does not reach into the function body.
+            let outer_loops = std::mem::replace(&mut this.loop_depth, 0);
+
             this.function_depth += 1;
             this.visit_statements(&function.body.statements);
             this.function_depth -= 1;
+            this.loop_depth = outer_loops;
         });
     }
 

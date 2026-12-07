@@ -47,6 +47,7 @@ Aturan:
 - Tubuh fungsi hanya melihat **konstanta, fungsi, dan modul** dari scope di luarnya. Variabel `let` atau `var` dari luar fungsi tidak terlihat dan menghasilkan `OuterVariableInFunction`. Ini berlaku juga untuk fungsi bersarang terhadap variabel lokal fungsi pembungkusnya.
 - Nama lokal boleh menimpa variabel global, karena nama lokal ditemukan lebih dulu.
 - `return` di luar fungsi adalah `ReturnOutsideFunction`.
+- `break` dan `continue` di luar perulangan adalah `BreakOutsideLoop` dan `ContinueOutsideLoop`. Yang dihitung adalah perulangan yang melingkupi pernyataan itu di dalam fungsi yang sama: sebuah perulangan tidak menembus definisi fungsi di dalamnya, dan kondisi atau iterable sebuah perulangan tidak termasuk badannya.
 - Pemanggilan memeriksa jumlah argumen (`WrongArgumentCount`). Memanggil nama yang bukan fungsi adalah `NotCallable`. Memanggil nama yang tidak ada adalah `UndefinedName`.
 
 ## 5. Mutability
@@ -174,7 +175,7 @@ Array kosong, penggabungan string, konversi tipe eksplisit, serta dtype tensor s
 
 `SemanticError { kind, span }`, dengan `SemanticErrorKind`.
 
-Name resolution: `UndefinedName`, `AlreadyDeclared`, `AssignToImmutable`, `AssignToConstant`, `AssignToNonVariable`, `ReturnOutsideFunction`, `OuterVariableInFunction`, `NotCallable`, `WrongArgumentCount`.
+Name resolution: `UndefinedName`, `AlreadyDeclared`, `AssignToImmutable`, `AssignToConstant`, `AssignToNonVariable`, `ReturnOutsideFunction`, `BreakOutsideLoop`, `ContinueOutsideLoop`, `OuterVariableInFunction`, `NotCallable`, `WrongArgumentCount`.
 
 Tipe: `TypeMismatch`, `UnknownType`, `UnsupportedType`, `UnsupportedFeature`, `InvalidOperandType`, `MismatchedOperands`, `ConditionNotBool`, `NotIterable`, `RangeBoundNotInteger`, `ArgumentTypeMismatch`, `ReturnTypeMismatch`, `ReturnValueInVoidFunction`, `MissingReturnValue`, `VoidValue`, `NotAValue`, `ExpressionNotCallable`, `IntegerLiteralOutOfRange`, `FloatLiteralOutOfRange`.
 

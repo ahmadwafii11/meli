@@ -1,0 +1,16 @@
+define function is_prime(n: i32) returns bool:
+    when n is less than 2:
+        return false
+    var divisor be 2
+    var prime be true
+    repeat while divisor * divisor is at most n:
+        when n % divisor is equal to 0:
+            set prime to false
+            break
+        set divisor to divisor + 1
+    return prime
+
+repeat for each n in 2..100:
+    when not is_prime(n):
+        continue
+    show n

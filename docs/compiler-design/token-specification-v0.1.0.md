@@ -80,6 +80,8 @@ Keywords merupakan kata-kata yang memiliki makna khusus dalam grammar MeliLang.
 | `when` | `When` | Memulai conditional |
 | `otherwise` | `Otherwise` | Alternatif conditional |
 | `return` | `Return` | Mengembalikan nilai |
+| `break` | `Break` | Keluar dari perulangan terdalam |
+| `continue` | `Continue` | Lanjut ke putaran berikutnya dari perulangan terdalam |
 | `show` | `Show` | Menampilkan output |
 | `use` | `Use` | Mengimpor modul |
 | `repeat` | `Repeat` | Memulai perulangan |
@@ -650,6 +652,8 @@ returns
 when
 otherwise
 return
+break
+continue
 show
 use
 repeat
@@ -720,6 +724,8 @@ pub enum TokenKind {
     When,
     Otherwise,
     Return,
+    Break,
+    Continue,
     Show,
     Use,
     Repeat,

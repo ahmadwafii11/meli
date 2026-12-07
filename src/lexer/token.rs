@@ -12,6 +12,8 @@ pub enum TokenKind {
     When,
     Otherwise,
     Return,
+    Break,
+    Continue,
     Show,
     Use,
     Repeat,
