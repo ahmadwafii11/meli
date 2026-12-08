@@ -925,6 +925,14 @@ Representasi AST:
 
 ---
 
+### 6.1. String interpolasi
+
+```ebnf
+primary = ... | FormatString ;
+```
+
+Isi token `FormatString` (`f"..."`) berupa teks, escape, `{{`, `}}`, dan potongan `{ expression }`. Setiap `expression` harus tepat satu ekspresi dan tidak boleh memuat `"`, `{`, atau `#`. Contoh: `f"{name} scored {score + 1}"`.
+
 ## 7. Type Expression Grammar
 
 Type expression digunakan untuk menentukan tipe data secara eksplisit.

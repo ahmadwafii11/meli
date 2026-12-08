@@ -115,7 +115,7 @@ found 1 error in main.mlg
 Perbandingan sintaks dengan Python, JavaScript, Rust, dan Go ada di bagian [MeliLang dibandingkan bahasa lain](#melilang-dibandingkan-bahasa-lain).
 
 Contoh lengkap ada di folder [`examples/`](examples): `hello`, `factorial`, `fizzbuzz`,
-`arrays` (bubble sort), `tensors` (satu lapisan linear), `ml_builtins` (forward pass dengan `relu`, `exp`, `sum`), dan `training` (gradient descent).
+`arrays` (bubble sort), `tensors` (satu lapisan linear), `ml_builtins` (forward pass dengan `relu`, `exp`, `sum`), `strings` (gabung string dan interpolasi), dan `training` (gradient descent).
 
 ## MeliLang dibandingkan bahasa lain
 
@@ -610,6 +610,61 @@ list Python dan array JavaScript, tidak ada `append`, dan menyalin (`let b be a`
 fungsi) tidak pernah berbagi data. Indeks mulai dari 0 dan di luar batas adalah error
 (saat kompilasi bila indeksnya angka tertulis, selain itu saat berjalan).
 
+### String
+
+Menggabungkan dua `String` memakai `+`. MeliLang tidak mengubah tipe diam-diam, jadi
+`"n = " + 5` adalah error; pakai `text(5)` atau interpolasi `f"..."`. Isi `{...}` boleh
+ekspresi apa saja, kecuali yang memuat tanda kutip atau kurung kurawal. Tulis `{{` dan `}}`
+untuk kurung kurawal biasa. Hasil gabungan dibatasi 16 MB.
+
+**MeliLang**
+```text
+let name be "Meli"
+let score be 41
+
+show "Hello, " + name + "!"            # Hello, Meli!
+show f"{name}: {score + 1}"            # Meli: 42
+show "score = " + text(score)          # score = 41
+show length("héllo")                   # 5
+```
+
+**Python**
+```python
+name = "Meli"
+score = 41
+print("Hello, " + name + "!")
+print(f"{name}: {score + 1}")
+print("score = " + str(score))
+print(len("héllo"))
+```
+
+**JavaScript**
+```javascript
+const name = "Meli";
+const score = 41;
+console.log("Hello, " + name + "!");
+console.log(`${name}: ${score + 1}`);
+console.log("score = " + score);   // angka diubah otomatis
+```
+
+**Rust**
+```rust
+let name = "Meli";
+let score = 41;
+println!("Hello, {}!", name);
+println!("{}: {}", name, score + 1);
+println!("{}", "héllo".chars().count());
+```
+
+**Go**
+```go
+name := "Meli"
+score := 41
+fmt.Println("Hello, " + name + "!")
+fmt.Printf("%s: %d\n", name, score+1)
+fmt.Println(utf8.RuneCountInString("héllo"))
+```
+
 ### Tensor dan perkalian matriks
 
 Ini bagian yang tidak ada di bahasa lain di atas. Bentuk (shape) tensor adalah bagian dari tipe,
@@ -662,9 +717,9 @@ eksternal, dan bentuknya baru dicek saat berjalan.
 | Perkalian matriks | `@`, bentuk dicek di kompilasi | `@` (NumPy), dicek saat jalan | tidak ada | library | library |
 | Titik masuk | tidak ada `main` | tidak ada `main` | tidak ada `main` | `fn main` | `func main` |
 
-### Yang belum terdapat di MeliLang
+### Yang belum ada di MeliLang
 
-- Menggabungkan string (`"a" + "b"`) dan interpolasi string.
+- Literal string atau kurung kurawal di dalam `{...}` pada interpolasi (taruh dulu di variabel), dan perbandingan urutan string (`is less than`).
 - Input dari pengguna dan operasi file.
 - Array berukuran dinamis (`append`), array kosong, dan tipe `List`, `Option`, `Result`.
 - Konversi tipe eksplisit antara `i32` dan `f32`.
@@ -713,6 +768,8 @@ CI (GitHub Actions) menjalankan ketiganya, lalu menjalankan semua program di `ex
 | 10 | README, CI, rapi-rapi | selesai |
 | 11 | fungsi bawaan ML (`zeros`, `ones`, `transpose`, `sum`, `relu`, `exp`) | selesai |
 | 12 | `break` dan `continue` | selesai |
+| 13 | string: `+`, `text()`, `length()`, interpolasi `f"..."` | selesai |
+| 14 | input (`ask`, `to_i32`, `to_f32`) dan file (`read_file`, `write_file`, `append_file`, `file_exists`) | tahap selanjutnya |
 
 ## Lisensi
 

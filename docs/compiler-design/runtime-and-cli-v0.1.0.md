@@ -114,7 +114,7 @@ Operan dan argumen fungsi dievaluasi dari kiri ke kanan. Nilai sebuah deklarasi 
 ### 5.7. Keterbatasan yang diketahui
 
 - **Konstanta atau fungsi dipakai sebelum didefinisikan saat berjalan.** Fungsi dapat dipanggil sebelum definisinya, tetapi konstanta `define` baru ada setelah barisnya berjalan. Memanggil fungsi yang memakai konstanta sebelum baris `define` konstanta itu dieksekusi menghasilkan `UninitializedName`. Name resolution tidak mendeteksinya karena memeriksa teks, bukan urutan eksekusi.
-- Belum ada input (membaca dari pengguna) atau operasi file. Fungsi bawaan: `length`, `zeros`, `ones`, `transpose`, `sum`, `relu`, `exp`.
+- Belum ada input (membaca dari pengguna) atau operasi file. Fungsi bawaan: `length`, `text`, `zeros`, `ones`, `transpose`, `sum`, `relu`, `exp`.
 
 ### 5.8. Array
 
@@ -123,6 +123,12 @@ Operan dan argumen fungsi dievaluasi dari kiri ke kanan. Nilai sebuah deklarasi 
 - **Iterasi.** `repeat for each x in xs` memegang array saat loop mulai, sehingga mengubah `xs` di dalam badan loop tidak memengaruhi iterasi (snapshot). Loop atas range tetap lazy dan tidak pernah membentuk daftar, sehingga `0..2000000000` tidak menghabiskan memori.
 - **Kesamaan.** `==` dan `!=` membandingkan elemen demi elemen.
 - **`length(xs)`** menghasilkan `i32`.
+
+### 5.8a. String
+
+- `a + b` membentuk string baru; `text(x)` dan `{x}` dalam `f"..."` memakai format `show` (`2.0`, `true`, `[1, 2]`, string tanpa tanda kutip di tingkat atas).
+- `length(s)` menghitung karakter Unicode, bukan byte: `length("héllo")` adalah 5.
+- Hasil gabungan atau interpolasi dibatasi 16 MB (`MAX_STRING_BYTES`); lebih dari itu adalah `StringTooLong`, sehingga loop `set s to s + s` berhenti dengan error, bukan menghabiskan memori.
 
 ### 5.9. Tensor
 
@@ -135,7 +141,7 @@ Operan dan argumen fungsi dievaluasi dari kiri ke kanan. Nilai sebuah deklarasi 
 
 ## 6. Error runtime
 
-`RuntimeError { kind, span }`, dengan `RuntimeErrorKind`: `IntegerOverflow`, `DivisionByZero`, `IndexOutOfBounds`, `StackOverflow`, `UninitializedName`, `OutputFailed`, `Internal`.
+`RuntimeError { kind, span }`, dengan `RuntimeErrorKind`: `IntegerOverflow`, `DivisionByZero`, `IndexOutOfBounds`, `StringTooLong`, `StackOverflow`, `UninitializedName`, `OutputFailed`, `Internal`.
 
 Span menunjuk ke ekspresi yang gagal (seluruh ekspresi biner untuk aritmetika, panggilan fungsi untuk `StackOverflow`).
 

@@ -66,7 +66,7 @@ Aturan:
 - `use ml.layers` hanya mencatat nama modul `ml` di scope saat ini. Isi modul tidak diperiksa, karena member access belum ada di v0.1.0.
 - `use ml` yang diulang di scope yang sama tidak menjadi error.
 - `use ml` ketika `ml` sudah dideklarasikan sebagai hal lain adalah `AlreadyDeclared`.
-- Fungsi bawaan adalah `length`, `zeros`, `ones`, `transpose`, `sum`, `relu`, dan `exp` (lihat 7.1.3). Semuanya berada di scope prelude di luar scope global, sehingga program boleh menyembunyikannya dengan mendeklarasikan nama yang sama. Jumlah argumen diperiksa di sini (`WrongArgumentCount`), kecuali `zeros` dan `ones` yang menerima satu argumen atau lebih dan diperiksa oleh type checker. Memanggil fungsi lain yang tidak didefinisikan di program adalah `UndefinedName`.
+- Fungsi bawaan adalah `length`, `text`, `zeros`, `ones`, `transpose`, `sum`, `relu`, dan `exp` (lihat 7.1.3). Semuanya berada di scope prelude di luar scope global, sehingga program boleh menyembunyikannya dengan mendeklarasikan nama yang sama. Jumlah argumen diperiksa di sini (`WrongArgumentCount`), kecuali `zeros` dan `ones` yang menerima satu argumen atau lebih dan diperiksa oleh type checker. Memanggil fungsi lain yang tidak didefinisikan di program adalah `UndefinedName`.
 
 ## 7. Type Checker
 
@@ -91,9 +91,16 @@ Kecocokan tipe array bersifat mendalam: elemen dan panjang harus sama. `Array[i3
 - Literal kosong `[]` adalah `EmptyArrayLiteral`. Elemen bertipe `Range` adalah `InvalidElementType`.
 - `xs[i]`: `xs` harus array (`NotIndexable`) dan `i` harus `i32` (`IndexNotInteger`). Hasilnya bertipe elemen. Indeks literal di luar batas adalah `ConstantIndexOutOfBounds` saat kompilasi; indeks non-literal diperiksa saat berjalan.
 - `set xs[i] to v`: hanya untuk `var`, dan `v` harus bertipe elemen. Indeks bersarang (`set m[0][1] to 5`) ditelusuri langkah demi langkah.
-- `length(xs)` menerima array dengan panjang apa pun dan menghasilkan `i32` (`ExpectedArray` bila argumen bukan array).
+- `length(xs)` menerima array dengan panjang apa pun, tensor, atau `String`, dan menghasilkan `i32` (`ExpectedArray` untuk tipe lain). Untuk `String` hasilnya jumlah karakter.
 - Array boleh menjadi parameter dan hasil fungsi dengan panjang tertulis di tipe.
 - Array hanya bisa dibandingkan dengan `is equal to` dan `is not equal to`, elemen demi elemen. Urutan (`is less than` dan seterusnya) tidak berlaku untuk array.
+
+### 7.1.1a. String
+
+- `String + String` menghasilkan `String`. Tidak ada konversi implisit: `"n = " + 5` dan `String + char` adalah `MismatchedOperands`; `-`, `*`, `/` pada string adalah `InvalidOperandType`.
+- `text(x)` menerima `i32`, `f32`, `bool`, `char`, `String`, array, dan tensor, dan menghasilkan `String`. `Range` adalah `NotConvertibleToText`.
+- `f"...{e}..."` bertipe `String`; setiap `e` diperiksa seperti ekspresi biasa dan harus punya bentuk teks (aturan sama dengan `text`).
+- Urutan string (`is less than`, dst.) tidak berlaku.
 
 ### 7.1.2. Tensor
 
@@ -178,6 +185,8 @@ Array kosong, penggabungan string, konversi tipe eksplisit, serta dtype tensor s
 Name resolution: `UndefinedName`, `AlreadyDeclared`, `AssignToImmutable`, `AssignToConstant`, `AssignToNonVariable`, `ReturnOutsideFunction`, `BreakOutsideLoop`, `ContinueOutsideLoop`, `OuterVariableInFunction`, `NotCallable`, `WrongArgumentCount`.
 
 Tipe: `TypeMismatch`, `UnknownType`, `UnsupportedType`, `UnsupportedFeature`, `InvalidOperandType`, `MismatchedOperands`, `ConditionNotBool`, `NotIterable`, `RangeBoundNotInteger`, `ArgumentTypeMismatch`, `ReturnTypeMismatch`, `ReturnValueInVoidFunction`, `MissingReturnValue`, `VoidValue`, `NotAValue`, `ExpressionNotCallable`, `IntegerLiteralOutOfRange`, `FloatLiteralOutOfRange`.
+
+String: `NotConvertibleToText`.
 
 Array: `InvalidTypeArguments`, `InvalidArrayLength`, `EmptyArrayLiteral`, `InvalidElementType`, `NotIndexable`, `IndexNotInteger`, `ConstantIndexOutOfBounds`, `ExpectedArray`.
 

@@ -302,8 +302,11 @@ Token kinds:
 
 ```rust
 StringLiteral
+FormatString
 CharLiteral
 ```
+
+`FormatString` adalah string interpolasi `f"..."`. Huruf `f` yang langsung diikuti `"` memulai token ini; `f` yang berdiri sendiri tetap `Identifier`. Lexer memeriksa strukturnya: `{{` dan `}}` adalah kurung kurawal biasa, `{ekspresi}` adalah bagian interpolasi, dan error `InvalidInterpolation` muncul untuk `{}` kosong, `}` sendirian, `{` bersarang, tanda kutip atau `#` di dalam `{...}`. Isi ekspresinya di-tokenisasi ulang oleh Parser.
 
 Escape sequences yang didukung pada v0.1.0:
 
@@ -761,6 +764,7 @@ pub enum TokenKind {
     IntegerLiteral,
     FloatLiteral,
     StringLiteral,
+    FormatString,
     CharLiteral,
 
     // Arithmetic operators

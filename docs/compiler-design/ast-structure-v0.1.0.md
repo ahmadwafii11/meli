@@ -1133,6 +1133,10 @@ Bagian ini mencatat bentuk AST yang benar-benar diimplementasikan di `src/ast/`.
 | (tidak ada) | `Expression::Index(IndexExpression)` | Indexing array, `xs[i]`. |
 | `TypeExpression::Named(String)` dan `Generic { name, arguments }` | `Named(NamedType)` dan `Generic(GenericType)`, masing-masing membawa `span` | Tipe juga perlu lokasi untuk pesan error. `TypeArgument` tidak berubah. |
 
+### 15.1.1. Interpolasi string
+
+`Expression::Interpolated(InterpolatedString)` dengan `InterpolatedString { parts: Vec<StringPart>, span }` dan `StringPart::{Text(String), Expression(Expression)}`. Interpolasi tidak di-desugar menjadi `+` dan `text(...)`, supaya program yang menyembunyikan `text` tidak merusaknya. Span ekspresi di dalam `{...}` menunjuk posisi sebenarnya di file.
+
 ### 15.2. Metode bantu
 
 - `Expression::span()`, `Statement::span()`, dan `TypeExpression::span()` mengembalikan span node tanpa perlu mencocokkan varian.
