@@ -2,7 +2,6 @@ use super::error::{SemanticError, SemanticErrorKind};
 use super::resolver::analyze;
 use super::scope::ScopeStack;
 use super::types::Type;
-
 use crate::ast::*;
 use crate::span::Span;
 
@@ -13,8 +12,8 @@ pub fn check(program: &Program) -> Result<(), Vec<SemanticError>> {
     check_types(program)
 }
 
-// Type checking alone. It expects names to be valid; 
-// a name it cannot find is skipped silently (see `check` for the full pipeline).
+// Type checking alone. It expects names to be valid; a name it cannot find is
+// skipped silently (see `check` for the full pipeline).
 pub fn check_types(program: &Program) -> Result<(), Vec<SemanticError>> {
     let mut checker = Checker {
         scopes: ScopeStack::new(),
@@ -26,6 +25,7 @@ pub fn check_types(program: &Program) -> Result<(), Vec<SemanticError>> {
     checker.scopes.push(false);
     for (name, builtin) in [
         ("length", Builtin::Length),
+        ("text", Builtin::Text),
         ("zeros", Builtin::Zeros),
         ("ones", Builtin::Ones),
         ("transpose", Builtin::Transpose),
@@ -55,6 +55,7 @@ pub fn check_types(program: &Program) -> Result<(), Vec<SemanticError>> {
 #[derive(Clone)]
 enum Builtin {
     Length, // `length(xs)`: the number of elements of an array or the first dimension of a tensor.
+    Text, // `text(x)`: the text `show` would print for x, as a String.
     Zeros, // `zeros(2, 3)` and `ones(2, 3)`: a tensor of that shape. The dimensions must be written as integers so that the shape is known before the program runs.
     Ones,
     Transpose, // `transpose(t)`: a 2-D tensor with rows and columns swapped.
@@ -505,6 +506,29 @@ impl Checker {
                 Type::Range
             }
             Expression::Array(node) => self.check_array(node),
+            Expression::Interpolated(node) => {
+                for part in &node.parts {
+                    if let StringPart::Expression(expression) = part {
+                        let found = self.value_type(expression);
+
+                        self.check_has_text_form(&found, Some(expression.span()));
+                    }
+                }
+
+                Type::String
+            }
+        }
+    }
+
+    // Every value can be shown as text except a range, which has no value of its own.
+    fn check_has_text_form(&mut self, found: &Type, span: Option<Span>) {
+        if let (Type::Range, Some(span)) = (found, span) {
+            self.error(
+                SemanticErrorKind::NotConvertibleToText {
+                    found: found.clone(),
+                },
+                span,
+            );
         }
     }
 
@@ -689,6 +713,11 @@ impl Checker {
                     return left;
                 }
 
+                // `"a" + "b"` joins two strings; nothing else is mixed in.
+                if node.operator == Add && left == Type::String && right == Type::String {
+                    return Type::String;
+                }
+
                 // Tensors: elementwise with a tensor of the same shape, or with an f32.
                 if node.operator != Modulo {
                     match (&left, &right) {
@@ -858,6 +887,13 @@ impl Checker {
     fn check_builtin_call(&mut self, builtin: Builtin, call: &FunctionCall) -> Type {
         match builtin {
             Builtin::Length => self.check_length_call(call),
+            Builtin::Text => {
+                let found = self.single_argument(call);
+
+                self.check_has_text_form(&found, call.arguments.first().map(|a| a.span()));
+
+                Type::String
+            }
             Builtin::Zeros => self.check_tensor_constructor("zeros", call),
             Builtin::Ones => self.check_tensor_constructor("ones", call),
             Builtin::Transpose => {
@@ -982,7 +1018,10 @@ impl Checker {
         for argument in &call.arguments {
             let found = self.value_type(argument);
 
-            if !matches!(found, Type::Array(..) | Type::Tensor(_) | Type::Error) {
+            if !matches!(
+                found,
+                Type::Array(..) | Type::Tensor(_) | Type::String | Type::Error
+            ) {
                 self.error(SemanticErrorKind::ExpectedArray { found }, argument.span());
             }
         }

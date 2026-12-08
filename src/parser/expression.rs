@@ -242,6 +242,11 @@ impl Parser {
 
                 Ok(Expression::Literal(self.literal_from_token(&token)?))
             }
+            TokenKind::FormatString => {
+                let token = self.advance();
+
+                self.parse_format_string(&token)
+            }
             TokenKind::Identifier => {
                 let token = self.advance();
 

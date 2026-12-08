@@ -46,6 +46,7 @@ pub enum ParseErrorKind {
     },
     IntegerOutOfRange,
     FloatOutOfRange,
+    InvalidInterpolation(&'static str), // Something other than one expression inside `{...}` of a format string.
     // Added after the last reported error when more were found.
     TooManyErrors {
         limit: usize,
@@ -118,6 +119,7 @@ pub fn describe_token_kind(kind: TokenKind) -> &'static str {
         IntegerLiteral => "an integer literal",
         FloatLiteral => "a float literal",
         StringLiteral => "a string literal",
+        FormatString => "a format string",
         CharLiteral => "a character literal",
         Plus => "`+`",
         Minus => "`-`",
@@ -196,6 +198,9 @@ impl fmt::Display for ParseErrorKind {
             ParseErrorKind::InvalidConditionalStructure { reason } => write!(f, "{reason}"),
             ParseErrorKind::IntegerOutOfRange => write!(f, "integer literal is out of range"),
             ParseErrorKind::FloatOutOfRange => write!(f, "float literal is out of range"),
+            ParseErrorKind::InvalidInterpolation(reason) => {
+                write!(f, "invalid interpolation: {reason}")
+            }
             ParseErrorKind::TooManyErrors { limit } => {
                 write!(f, "too many errors; only the first {limit} are shown")
             }

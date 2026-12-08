@@ -7,6 +7,7 @@ pub enum RuntimeErrorKind {
     IntegerOverflow,
     DivisionByZero,
     IndexOutOfBounds { index: i32, length: usize },
+    StringTooLong { limit: usize }, // A String would grow past the limit.
     StackOverflow { limit: usize },
     UninitializedName { name: String }, // A name was used before the statement that defines it has run.
     OutputFailed { message: String },
@@ -33,6 +34,10 @@ impl fmt::Display for RuntimeErrorKind {
             RuntimeErrorKind::IndexOutOfBounds { index, length } => write!(
                 f,
                 "index {index} is out of bounds for an array of length {length}"
+            ),
+            RuntimeErrorKind::StringTooLong { limit } => write!(
+                f,
+                "the string would be longer than {limit} bytes; is a loop making it grow forever?"
             ),
             RuntimeErrorKind::StackOverflow { limit } => write!(
                 f,

@@ -188,8 +188,8 @@ fn test_arithmetic_on_non_numbers() {
         vec![invalid("+", Type::Bool)]
     );
     assert_eq!(
-        kinds("let x be \"a\" + \"b\"\n"),
-        vec![invalid("+", Type::String)]
+        kinds("let x be \"a\" - \"b\"\n"),
+        vec![invalid("-", Type::String)]
     );
     assert_eq!(
         kinds("let x be 'a' - 'b'\n"),
@@ -828,11 +828,10 @@ fn test_length_needs_an_array() {
         vec![SemanticErrorKind::ExpectedArray { found: Type::I32 }]
     );
     assert_eq!(
-        kinds("show length(\"abc\")\n"),
-        vec![SemanticErrorKind::ExpectedArray {
-            found: Type::String
-        }]
+        kinds("show length(true)\n"),
+        vec![SemanticErrorKind::ExpectedArray { found: Type::Bool }]
     );
+    ok("show length(\"abc\")\n");
 }
 
 #[test]

@@ -101,6 +101,11 @@ impl<'src> Lexer<'src> {
 
                 // Identifier or reserved keyword.
                 Some(ch) if ch.is_ascii_alphabetic() || ch == '_' => {
+                    // `f"..."` is a format string; any other `f` starts an identifier.
+                    if ch == 'f' && self.cursor.peek_next() == Some('"') {
+                        return self.scan_format_string();
+                    }
+
                     return Ok(self.scan_identifier());
                 }
 
@@ -204,6 +209,16 @@ impl<'src> Lexer<'src> {
     }
 
     // Handles the start of a physical line.
+    //
+    // Blank lines (only spaces and tabs) and comment-only lines are consumed
+    // silently: they produce no Newline, Indent, or Dedent, and their
+    // indentation is never checked. This repeats until a line with code or the
+    // end of the source is reached. For a line with code, the leading
+    // whitespace is consumed and measured by `start_content_line`.
+    //
+    // On return, either `at_line_start` is false (the cursor is on the first
+    // token of a line with code and `pending` may hold Indent, Dedent, or an
+    // error), or the end of the source was reached with `at_line_start` still true.
     fn begin_line(&mut self) {
         loop {
             let whitespace_start = self.cursor.position();
@@ -526,6 +541,186 @@ impl<'src> Lexer<'src> {
         };
 
         Ok(self.make_token(kind, start, end))
+    }
+
+    // Scans `f"text {expression} text"`. 
+    // Inside the quotes, `{{` and `}}` stand for one brace each, `{expression}` holds an expression, and escapes work as in an ordinary string. 
+    // The expression is not scanned here: the parser reads it from the lexeme. 
+    // This only finds where it starts and ends and rejects what the parser could not read back (a quote, a nested brace, or a comment).
+    //
+    // As in `scan_quoted`, the whole literal is consumed even after an error, so one malformed literal gives one error and scanning goes on after it.
+    fn scan_format_string(&mut self) -> Result<Token, LexerError> {
+        use LexerErrorKind::{InvalidEscapeSequence, InvalidInterpolation};
+
+        let start = self.cursor.position();
+
+        self.cursor.advanced(); // f
+        self.cursor.advanced(); // opening quote
+
+        let mut first_error: Option<LexerError> = None;
+        let mut terminated = false;
+
+        // The start of the expression being read, or None outside braces.
+        let mut open_brace: Option<(Position, bool)> = None; // (position, has any content)
+
+        loop {
+            let here = self.cursor.position();
+
+            let Some(ch) = self.cursor.peek() else { break };
+
+            if ch == '\n' || ch == '\r' {
+                break;
+            }
+
+            let note = |error: LexerError, slot: &mut Option<LexerError>| {
+                if slot.is_none() {
+                    *slot = Some(error);
+                }
+            };
+
+            match (open_brace, ch) {
+                (None, '"') => {
+                    self.cursor.advanced();
+                    terminated = true;
+
+                    break;
+                }
+                (Some(_), '"') => {
+                    note(
+                        LexerError::new(
+                            InvalidInterpolation("a string cannot be written inside {...}"),
+                            Span::new(here, self.cursor.position()),
+                        ),
+                        &mut first_error,
+                    );
+                    self.cursor.advanced();
+                    terminated = true;
+
+                    break;
+                }
+                (None, '{') => {
+                    self.cursor.advanced();
+
+                    if self.cursor.peek() == Some('{') {
+                        self.cursor.advanced(); // {{ is one literal brace
+                    } else {
+                        open_brace = Some((here, false));
+                    }
+                }
+                (None, '}') => {
+                    self.cursor.advanced();
+
+                    if self.cursor.peek() == Some('}') {
+                        self.cursor.advanced(); // }} is one literal brace
+                    } else {
+                        note(
+                            LexerError::new(
+                                InvalidInterpolation("a lone `}` must be written as `}}`"),
+                                Span::new(here, self.cursor.position()),
+                            ),
+                            &mut first_error,
+                        );
+                    }
+                }
+                (Some((opened, has_content)), '}') => {
+                    self.cursor.advanced();
+
+                    if !has_content {
+                        note(
+                            LexerError::new(
+                                InvalidInterpolation("`{}` needs an expression"),
+                                Span::new(opened, self.cursor.position()),
+                            ),
+                            &mut first_error,
+                        );
+                    }
+
+                    open_brace = None;
+                }
+                (Some(_), '{') => {
+                    note(
+                        LexerError::new(
+                            InvalidInterpolation("braces cannot be nested inside {...}"),
+                            Span::new(here, here),
+                        ),
+                        &mut first_error,
+                    );
+                    self.cursor.advanced();
+                }
+                (Some((opened, has_content)), other) => {
+                    if other == '#' {
+                        note(
+                            LexerError::new(
+                                InvalidInterpolation("a comment cannot start inside {...}"),
+                                Span::new(here, here),
+                            ),
+                            &mut first_error,
+                        );
+                    }
+
+                    self.cursor.advanced();
+                    open_brace = Some((opened, has_content || !other.is_whitespace()));
+                }
+                (None, '\\') => {
+                    let escape_start = here;
+
+                    self.cursor.advanced(); // backslash
+
+                    let Some(escaped) = self.cursor.peek() else {
+                        break;
+                    };
+
+                    if escaped == '\n' || escaped == '\r' {
+                        break;
+                    }
+
+                    self.cursor.advanced();
+
+                    if !Self::is_valid_escape(escaped) {
+                        let sequence = self
+                            .cursor
+                            .slice(escape_start, self.cursor.position())
+                            .unwrap_or("")
+                            .to_string();
+
+                        note(
+                            LexerError::new(
+                                InvalidEscapeSequence { sequence },
+                                Span::new(escape_start, self.cursor.position()),
+                            ),
+                            &mut first_error,
+                        );
+                    }
+                }
+                (None, _) => {
+                    self.cursor.advanced();
+                }
+            }
+        }
+
+        let end = self.cursor.position();
+
+        self.at_line_start = false;
+
+        let span = Span::new(start, end);
+
+        // An unterminated literal is the more useful report, even after another error.
+        if !terminated {
+            return Err(LexerError::new(LexerErrorKind::UnterminatedString, span));
+        }
+
+        if open_brace.is_some() && first_error.is_none() {
+            first_error = Some(LexerError::new(
+                InvalidInterpolation("`{` is never closed"),
+                span,
+            ));
+        }
+
+        if let Some(error) = first_error {
+            return Err(error);
+        }
+
+        Ok(self.make_token(TokenKind::FormatString, start, end))
     }
 
     // Returns true for the character that may follow a backslash.

@@ -1,5 +1,6 @@
 mod error;
 mod expression;
+mod interpolation;
 mod literal;
 mod statement;
 mod types;

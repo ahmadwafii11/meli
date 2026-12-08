@@ -30,6 +30,7 @@ pub fn run_program(program: &Program, output: &mut dyn Write) -> Result<()> {
 
     for (name, builtin) in [
         ("length", BuiltinFunction::Length),
+        ("text", BuiltinFunction::Text),
         ("zeros", BuiltinFunction::Zeros),
         ("ones", BuiltinFunction::Ones),
         ("transpose", BuiltinFunction::Transpose),
@@ -306,6 +307,29 @@ impl<'o> Interpreter<'o> {
                     )),
                 }
             }
+            Expression::Interpolated(node) => {
+                let mut text = String::new();
+
+                for part in &node.parts {
+                    match part {
+                        StringPart::Text(literal) => text.push_str(literal),
+                        StringPart::Expression(expression) => {
+                            match self.eval(expression, scope)? {
+                                Value::Range { .. } | Value::Unit => {
+                                    return Err(internal("this value has no text form", node.span))
+                                }
+                                value => text.push_str(&value.to_string()),
+                            }
+                        }
+                    }
+
+                    if text.len() > MAX_STRING_BYTES {
+                        return checked_text(text, node.span);
+                    }
+                }
+
+                Ok(Value::String(text))
+            }
             Expression::Array(node) => {
                 let mut items = Vec::with_capacity(node.elements.len());
 
@@ -382,6 +406,9 @@ impl<'o> Interpreter<'o> {
             Some(Binding::Function { definition, scope }) => (definition, scope),
             Some(Binding::Builtin(BuiltinFunction::Length)) => {
                 return self.eval_length(node, scope);
+            }
+            Some(Binding::Builtin(BuiltinFunction::Text)) => {
+                return self.eval_text(node, scope);
             }
             Some(Binding::Builtin(builtin)) => {
                 return self.eval_tensor_builtin(builtin, node, scope);
@@ -496,9 +523,45 @@ impl<'o> Interpreter<'o> {
             Value::Array(items) => i32::try_from(items.len())
                 .map(Value::I32)
                 .map_err(|_| error(RuntimeErrorKind::IntegerOverflow, node.span)),
-            _ => Err(internal("`length` needs an array", node.span)),
+            // The number of characters, not bytes, so "é" has length 1.
+            Value::String(text) => i32::try_from(text.chars().count())
+                .map(Value::I32)
+                .map_err(|_| error(RuntimeErrorKind::IntegerOverflow, node.span)),
+            _ => Err(internal("`length` needs an array or a String", node.span)),
         }
     }
+
+    // `text(x)`: what `show` would print, as a String.
+    fn eval_text<'a>(&mut self, node: &'a FunctionCall, scope: &Rc<Scope<'a>>) -> Result<Value> {
+        let [argument] = &node.arguments[..] else {
+            return Err(internal("`text` takes one argument", node.span));
+        };
+
+        let value = self.eval(argument, scope)?;
+
+        match value {
+            Value::Range { .. } | Value::Unit => {
+                Err(internal("this value has no text form", node.span))
+            }
+            other => checked_text(other.to_string(), node.span),
+        }
+    }
+}
+
+// The most bytes a String may have; this keeps a loop that doubles a string from using all the memory.
+pub const MAX_STRING_BYTES: usize = 16 * 1024 * 1024;
+
+fn checked_text(text: String, span: Span) -> Result<Value> {
+    if text.len() > MAX_STRING_BYTES {
+        return Err(error(
+            RuntimeErrorKind::StringTooLong {
+                limit: MAX_STRING_BYTES,
+            },
+            span,
+        ));
+    }
+
+    Ok(Value::String(text))
 }
 
 fn element_at(items: &[Value], index: i32) -> Option<Value> {
@@ -569,6 +632,14 @@ fn binary_operation(
     match operator {
         Add | Subtract | Multiply | Divide | Modulo => match (&left, &right) {
             (Value::I32(a), Value::I32(b)) => integer_operation(operator, *a, *b, span),
+            (Value::String(a), Value::String(b)) if operator == Add => {
+                let mut joined = String::with_capacity(a.len() + b.len());
+
+                joined.push_str(a);
+                joined.push_str(b);
+
+                checked_text(joined, span)
+            }
             // Everything else that reaches here is a tensor operation.
             _ => tensor_operation(operator, &left, &right, span),
         },
@@ -686,8 +757,8 @@ fn filled_tensor(shape: &[usize], fill: f32) -> Value {
     }
 }
 
-// Adds every element, in row-major order, to the running total. 
-// The fixed order makes the result the same on every run.
+// Adds every element, in row-major order, to the running total. The fixed order
+// makes the result the same on every run.
 fn add_all(value: &Value, total: &mut f32) -> bool {
     match value {
         Value::F32(x) => {

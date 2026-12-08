@@ -52,6 +52,17 @@ pub fn expr(e: &Expression) -> String {
         Expression::Index(i) => format!("(index {} {})", expr(&i.target), expr(&i.index)),
         Expression::Grouping(g) => format!("(group {})", expr(&g.expression)),
         Expression::Range(r) => format!("(range {} {})", expr(&r.start), expr(&r.end)),
+        Expression::Interpolated(i) => {
+            let mut s = String::from("(interp");
+            for part in &i.parts {
+                match part {
+                    StringPart::Text(t) => s.push_str(&format!(" {t:?}")),
+                    StringPart::Expression(e) => s.push_str(&format!(" {{{}}}", expr(e))),
+                }
+            }
+            s.push(')');
+            s
+        }
         Expression::Array(a) => {
             let mut s = String::from("(array");
             for e in &a.elements {

@@ -92,6 +92,10 @@ pub enum SemanticErrorKind {
         found: Type,
         needs: &'static str,
     },
+    // `text(x)` or `{x}` in a format string for a value that has no text form (a range).
+    NotConvertibleToText {
+        found: Type,
+    },
     EmptyArrayLiteral,
     // An array of ranges, which are not stored.
     InvalidElementType {
@@ -285,7 +289,10 @@ impl fmt::Display for SemanticErrorKind {
                 "index {index} is out of bounds for an array of length {length}"
             ),
             SemanticErrorKind::ExpectedArray { found } => {
-                write!(f, "expected an array, found {found}")
+                write!(f, "expected an array, a tensor or a String, found {found}")
+            }
+            SemanticErrorKind::NotConvertibleToText { found } => {
+                write!(f, "{found} cannot be turned into text")
             }
             SemanticErrorKind::InvalidOperandType { operator, found } => {
                 write!(f, "operator `{operator}` cannot be applied to {found}")

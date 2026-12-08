@@ -8,7 +8,7 @@ use crate::ast::FunctionDefinition;
 #[derive(Clone)]
 pub enum Binding<'a> {
     Value(Value), // Whether a variable may be assigned was already decided by the checker.
-    
+
     // Functions are not values, so a function never outlives the scope it is defined in.
     // Holding that scope weakly avoids a reference cycle.
     Function {
@@ -22,6 +22,7 @@ pub enum Binding<'a> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum BuiltinFunction {
     Length,
+    Text,
     Zeros,
     Ones,
     Transpose,

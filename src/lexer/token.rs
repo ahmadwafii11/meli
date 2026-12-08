@@ -49,6 +49,9 @@ pub enum TokenKind {
     IntegerLiteral,
     FloatLiteral,
     StringLiteral,
+    
+    // `f"Hello, {name}"`: a string with expressions in braces.
+    FormatString,
     CharLiteral,
 
     // Arithmetic operators

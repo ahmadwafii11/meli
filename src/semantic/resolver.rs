@@ -6,8 +6,9 @@ use crate::span::{Position, Span};
 
 // Functions that exist in every program. 
 // They live in a scope outside the program's own, so a program may define a name of its own that hides one.
-pub const BUILTIN_FUNCTIONS: [(&str, Arity); 7] = [
+pub const BUILTIN_FUNCTIONS: [(&str, Arity); 8] = [
     ("length", Arity::Exactly(1)),
+    ("text", Arity::Exactly(1)),
     ("zeros", Arity::Any),
     ("ones", Arity::Any),
     ("transpose", Arity::Exactly(1)),
@@ -299,6 +300,13 @@ impl Resolver {
             Expression::Array(node) => {
                 for element in &node.elements {
                     self.visit_expression(element);
+                }
+            }
+            Expression::Interpolated(node) => {
+                for part in &node.parts {
+                    if let StringPart::Expression(expression) = part {
+                        self.visit_expression(expression);
+                    }
                 }
             }
         }

@@ -11,6 +11,7 @@ pub enum Expression {
     Grouping(GroupingExpression),
     Range(RangeExpression),
     Array(ArrayExpression),
+    Interpolated(InterpolatedString),
 }
 
 impl Expression {
@@ -25,6 +26,7 @@ impl Expression {
             Expression::Grouping(node) => node.span,
             Expression::Range(node) => node.span,
             Expression::Array(node) => node.span,
+            Expression::Interpolated(node) => node.span,
         }
     }
 }
@@ -124,4 +126,19 @@ pub struct RangeExpression {
 pub struct ArrayExpression {
     pub elements: Vec<Expression>,
     pub span: Span,
+}
+
+// `f"Score: {score * 2}!"`: text and expressions, joined into one String.
+// An expression is turned into text like `show` prints it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct InterpolatedString {
+    pub parts: Vec<StringPart>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum StringPart {
+    // Already decoded: escapes are resolved and `{{` is `{`.
+    Text(String),
+    Expression(Expression),
 }

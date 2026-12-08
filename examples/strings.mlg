@@ -1,0 +1,29 @@
+# Strings: joining, text(), length() and f"..." interpolation.
+
+let name be "Meli"
+let version be 13
+
+show "Hello, " + name + "!"
+show f"{name} is at stage {version}"
+show f"next stage: {version + 1}"
+
+# text() turns any value into a String, so it can be joined with `+`.
+show "values: " + text([1, 2, 3]) + " and " + text(true)
+
+# {{ and }} are literal braces.
+show f"a set looks like {{1, 2}}, here {version}"
+
+# length() counts characters, not bytes.
+let word be "héllo"
+show f"{word} has {length(word)} characters"
+
+# Build a line in a loop.
+var line be ""
+repeat for each i in 1..6:
+    when i % 2 is equal to 0:
+        continue
+    set line to line + text(i) + " "
+show f"odd numbers: {line}"
+
+let weights: Tensor[f32, 1, 2] be [[0.5, 1.5]]
+show f"weights = {weights}"

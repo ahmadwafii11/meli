@@ -279,6 +279,7 @@ fn test_examples_pass_check_and_run() {
         "arrays.mlg",
         "tensors.mlg",
         "ml_builtins.mlg",
+        "strings.mlg",
     ] {
         let path = example(name);
 

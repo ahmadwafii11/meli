@@ -14,6 +14,8 @@ pub enum LexerErrorKind {
     InvalidIndentation, // An indentitation level does not match a previoud indentation level
 
     MixedIndentation, // Tabs and spaces are mixed within the same source file
+
+    InvalidInterpolation(&'static str), // A malformed `{...}` or lone `}` in an f"..." string; the text says what is wrong
 }
 
 // Represents a lexical error detected by the MeliLang lexer
@@ -37,13 +39,26 @@ impl LexerError {
             LexerErrorKind::UnexpectedCharacter { character } => {
                 format!("unexpected character '{}'", character)
             }
+
             LexerErrorKind::UnterminatedString => "unterminated string literal".to_string(),
+
             LexerErrorKind::UnterminatedCharacter => "unterminated character literal".to_string(),
+
             LexerErrorKind::InvalidCharacterLiteral => "invalid character literal".to_string(),
+
             LexerErrorKind::InvalidNumber => "invalid numeric literal".to_string(),
-            LexerErrorKind::InvalidEscapeSequence { sequence } => {format!("invalid escape sequence '{}'", sequence) }
+
+            LexerErrorKind::InvalidEscapeSequence { sequence } => {
+                format!("invalid escape sequence '{}'", sequence)
+            }
+
             LexerErrorKind::InvalidIndentation => "invalid indentation level".to_string(),
+
             LexerErrorKind::MixedIndentation => "mixed tabs and spaces in indentation".to_string(),
+
+            LexerErrorKind::InvalidInterpolation(reason) => {
+                format!("invalid interpolation: {reason}")
+            }
         }
     }
 }

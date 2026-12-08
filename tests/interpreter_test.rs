@@ -1,343 +1,347 @@
-use melilang::parser::parse;
-use melilang::semantic::{check, check_types, SemanticError, SemanticErrorKind, Type};
+use melilang::diagnostic::Diagnostic;
+use melilang::driver::{compile, run_source, RunError};
+use melilang::interpreter::{self, RuntimeError, RuntimeErrorKind, MAX_CALL_DEPTH};
 
-fn run_types(source: &str) -> Result<(), Vec<SemanticError>> {
-    let program = parse(source).unwrap_or_else(|e| panic!("parse failed for {source:?}: {e}"));
+// Runs a program and returns everything it printed.
+fn run(source: &str) -> String {
+    let mut output = Vec::new();
 
-    check_types(&program)
+    if let Err(error) = run_source(source, &mut output) {
+        panic!("program failed: {error:?}\nsource: {source:?}");
+    }
+
+    String::from_utf8(output).unwrap()
 }
 
-fn ok(source: &str) {
-    if let Err(errors) = run_types(source) {
-        panic!("expected no type errors for {source:?}, got {errors:?}");
+// Runs a program that must fail while running. Returns the output printed so far and the error.
+fn run_failing(source: &str) -> (String, RuntimeError) {
+    let program = compile(source).unwrap_or_else(|d| panic!("compile failed: {d:?}"));
+    let mut output = Vec::new();
+
+    match interpreter::run(&program, &mut output) {
+        Ok(()) => panic!("expected a runtime error for {source:?}"),
+        Err(error) => (String::from_utf8(output).unwrap(), error),
     }
 }
 
-fn kinds(source: &str) -> Vec<SemanticErrorKind> {
-    match run_types(source) {
-        Ok(()) => panic!("expected type errors for {source:?}"),
-        Err(errors) => errors.into_iter().map(|e| e.kind).collect(),
+fn error_kind(source: &str) -> RuntimeErrorKind {
+    run_failing(source).1.kind
+}
+
+// ----------------------------------------------------------
+// show
+// ----------------------------------------------------------
+
+#[test]
+fn test_show_each_type() {
+    assert_eq!(run("show 42\n"), "42\n");
+    assert_eq!(run("show -7\n"), "-7\n");
+    assert_eq!(run("show true\nshow false\n"), "true\nfalse\n");
+    assert_eq!(run("show \"hello\"\n"), "hello\n");
+    assert_eq!(run("show 'x'\n"), "x\n");
+    assert_eq!(run("show \"日本\"\n"), "日本\n");
+    assert_eq!(run("show 0..3\n"), "0..3\n");
+}
+
+#[test]
+fn test_show_floats_always_have_a_decimal_point() {
+    assert_eq!(run("show 1.0\n"), "1.0\n");
+    assert_eq!(run("show 0.5\n"), "0.5\n");
+    assert_eq!(run("show 3.0 * 2.0\n"), "6.0\n");
+    assert_eq!(run("show 1.5 + 2.25\n"), "3.75\n");
+    assert_eq!(run("show 1.0 / 3.0\n"), "0.33333334\n");
+    assert_eq!(run("show 1e10\n"), "10000000000.0\n");
+    assert_eq!(run("show -0.0\n"), "-0.0\n");
+}
+
+#[test]
+fn test_float_special_values() {
+    assert_eq!(run("show 1.0 / 0.0\n"), "inf\n");
+    assert_eq!(run("show -1.0 / 0.0\n"), "-inf\n");
+    assert_eq!(run("show 0.0 / 0.0\n"), "NaN\n");
+}
+
+#[test]
+fn test_show_decodes_escape_sequences() {
+    assert_eq!(run("show \"a\\tb\"\n"), "a\tb\n");
+    assert_eq!(run("show \"say \\\"hi\\\"\"\n"), "say \"hi\"\n");
+    assert_eq!(run("show '\\n'\n"), "\n\n");
+    assert_eq!(run("show '\\''\n"), "'\n");
+}
+
+#[test]
+fn test_each_show_ends_with_a_new_line() {
+    assert_eq!(run("show 1\nshow 2\nshow 3\n"), "1\n2\n3\n");
+    assert_eq!(run(""), "");
+}
+
+// ----------------------------------------------------------
+// Arithmetic
+// ----------------------------------------------------------
+
+#[test]
+fn test_integer_arithmetic() {
+    assert_eq!(run("show 2 + 3 * 4\n"), "14\n");
+    assert_eq!(run("show (2 + 3) * 4\n"), "20\n");
+    assert_eq!(run("show 10 - 2 - 3\n"), "5\n");
+    assert_eq!(run("show 100 / 5 / 2\n"), "10\n");
+}
+
+#[test]
+fn test_integer_division_truncates_toward_zero() {
+    assert_eq!(run("show 7 / 2\n"), "3\n");
+    assert_eq!(run("show -7 / 2\n"), "-3\n");
+    assert_eq!(run("show -7 % 2\n"), "-1\n");
+    assert_eq!(run("show 7 % -2\n"), "1\n");
+}
+
+#[test]
+fn test_i32_limits() {
+    assert_eq!(run("show 2147483647\n"), "2147483647\n");
+    assert_eq!(run("show -2147483648\n"), "-2147483648\n");
+    assert_eq!(run("show 2147483646 + 1\n"), "2147483647\n");
+}
+
+#[test]
+fn test_integer_overflow_is_an_error() {
+    for source in [
+        "show 2147483647 + 1\n",
+        "show 2147483647 * 2\n",
+        "show -2147483648 - 1\n",
+        "show -(-2147483648)\n",
+        "show -2147483648 / -1\n",
+        "show -2147483648 % -1\n",
+    ] {
+        assert_eq!(
+            error_kind(source),
+            RuntimeErrorKind::IntegerOverflow,
+            "source: {source:?}"
+        );
     }
 }
 
-fn array(element: Type, length: usize) -> Type {
-    Type::Array(Box::new(element), length)
-}
-
-fn mismatch(expected: Type, found: Type) -> SemanticErrorKind {
-    SemanticErrorKind::TypeMismatch { expected, found }
-}
-
-fn mismatched(operator: &'static str, left: Type, right: Type) -> SemanticErrorKind {
-    SemanticErrorKind::MismatchedOperands {
-        operator,
-        left,
-        right,
-    }
-}
-
-fn invalid(operator: &'static str, found: Type) -> SemanticErrorKind {
-    SemanticErrorKind::InvalidOperandType { operator, found }
-}
-
-const ADD: &str = "define function add(a: i32, b: i32) returns i32:\n    return a + b\n";
-
-// ----------------------------------------------------------
-// Literals, inference, and annotations
-// ----------------------------------------------------------
-
 #[test]
-fn test_inferred_literal_types() {
-    ok("let a be 1\nlet b be 1.5\nlet c be true\nlet d be \"s\"\nlet e be 'c'\n");
-    ok("let a: i32 be 1\nlet b: f32 be 1.5\nlet c: bool be true\nlet d: String be \"s\"\nlet e: char be 'c'\n");
-}
-
-#[test]
-fn test_inferred_type_is_used_later() {
-    ok("let a be 1\nlet b: i32 be a\n");
+fn test_division_by_zero_is_an_error() {
+    assert_eq!(error_kind("show 1 / 0\n"), RuntimeErrorKind::DivisionByZero);
+    assert_eq!(error_kind("show 1 % 0\n"), RuntimeErrorKind::DivisionByZero);
     assert_eq!(
-        kinds("let a be 1\nlet b: f32 be a\n"),
-        vec![mismatch(Type::F32, Type::I32)]
+        error_kind("let z be 0\nshow 10 / z\n"),
+        RuntimeErrorKind::DivisionByZero
     );
 }
 
 #[test]
-fn test_annotation_mismatches() {
-    assert_eq!(
-        kinds("let x: i32 be 1.5\n"),
-        vec![mismatch(Type::I32, Type::F32)]
-    );
-    assert_eq!(
-        kinds("let x: f32 be 1\n"),
-        vec![mismatch(Type::F32, Type::I32)]
-    );
-    assert_eq!(
-        kinds("let x: bool be 1\n"),
-        vec![mismatch(Type::Bool, Type::I32)]
-    );
-    assert_eq!(
-        kinds("let x: String be 'a'\n"),
-        vec![mismatch(Type::String, Type::Char)]
-    );
-    assert_eq!(
-        kinds("let x: char be \"a\"\n"),
-        vec![mismatch(Type::Char, Type::String)]
-    );
-}
-
-#[test]
-fn test_unknown_type_name() {
-    assert_eq!(
-        kinds("let x: Foo be 1\n"),
-        vec![SemanticErrorKind::UnknownType {
-            name: "Foo".to_string()
-        }]
-    );
-    // Type names are case sensitive.
-    assert!(matches!(
-        kinds("let x: string be \"a\"\n")[..],
-        [SemanticErrorKind::UnknownType { .. }]
-    ));
-}
-
-#[test]
-fn test_other_generic_types_are_not_supported_yet() {
-    assert_eq!(
-        kinds("let x: Result[i32, 3] be 1\n"),
-        vec![SemanticErrorKind::UnsupportedType {
-            name: "Result".to_string()
-        }]
-    );
-    assert!(matches!(
-        kinds("define function f(x: Option[f32]):\n    show 1\n")[..],
-        [SemanticErrorKind::UnsupportedType { .. }]
-    ));
-    assert!(matches!(
-        kinds("let x: List[i32] be 1\n")[..],
-        [SemanticErrorKind::UnsupportedType { .. }]
-    ));
-}
-
-#[test]
-fn test_constants_take_the_type_of_their_value() {
-    ok("define N as 10\nlet x: i32 be N\n");
-    assert_eq!(
-        kinds("define N as 10\nlet x: f32 be N\n"),
-        vec![mismatch(Type::F32, Type::I32)]
-    );
-}
-
-#[test]
-fn test_integer_literal_range() {
-    ok("let x be 2147483647\n");
-    ok("let x be -2147483648\n");
-    assert_eq!(
-        kinds("let x be 2147483648\n"),
-        vec![SemanticErrorKind::IntegerLiteralOutOfRange]
-    );
-    assert_eq!(
-        kinds("let x be -2147483649\n"),
-        vec![SemanticErrorKind::IntegerLiteralOutOfRange]
-    );
-}
-
-#[test]
-fn test_float_literal_range() {
-    ok("let x be 3.4e38\n");
-    assert_eq!(
-        kinds("let x be 1e39\n"),
-        vec![SemanticErrorKind::FloatLiteralOutOfRange]
-    );
+fn test_float_arithmetic_follows_ieee() {
+    assert_eq!(run("show 7.5 % 2.0\n"), "1.5\n");
+    assert_eq!(run("show -2.5 * 2.0\n"), "-5.0\n");
 }
 
 // ----------------------------------------------------------
-// Operators
+// Comparison and logic
 // ----------------------------------------------------------
 
 #[test]
-fn test_arithmetic_on_matching_numeric_types() {
-    ok("let a: i32 be 1 + 2 * 3 - 4 / 2 % 3\n");
-    ok("let b: f32 be 1.0 + 2.5 * 3.0 - 4.0 / 2.0\n");
+fn test_comparisons() {
+    assert_eq!(run("show 1 is less than 2\n"), "true\n");
+    assert_eq!(run("show 2 is less than 2\n"), "false\n");
+    assert_eq!(run("show 2 is at most 2\n"), "true\n");
+    assert_eq!(run("show 3 is at least 4\n"), "false\n");
+    assert_eq!(run("show 3 is greater than 2\n"), "true\n");
+    assert_eq!(run("show 1.5 is at least 1.5\n"), "true\n");
+    assert_eq!(run("show 'a' is less than 'b'\n"), "true\n");
 }
 
 #[test]
-fn test_integer_division_is_an_integer() {
-    ok("let q: i32 be 10 / 4\n");
-    assert_eq!(
-        kinds("let q: f32 be 10 / 4\n"),
-        vec![mismatch(Type::F32, Type::I32)]
-    );
+fn test_equality_of_every_type() {
+    assert_eq!(run("show 1 is equal to 1\n"), "true\n");
+    assert_eq!(run("show 1 is not equal to 1\n"), "false\n");
+    assert_eq!(run("show \"a\" is equal to \"a\"\n"), "true\n");
+    assert_eq!(run("show \"a\" is equal to \"b\"\n"), "false\n");
+    assert_eq!(run("show true is equal to false\n"), "false\n");
+    assert_eq!(run("show 'x' is equal to 'x'\n"), "true\n");
 }
 
 #[test]
-fn test_no_implicit_conversion_in_arithmetic() {
-    assert_eq!(
-        kinds("let x be 1 + 1.0\n"),
-        vec![mismatched("+", Type::I32, Type::F32)]
-    );
-    assert_eq!(
-        kinds("let x be 2.0 * 3\n"),
-        vec![mismatched("*", Type::F32, Type::I32)]
-    );
-}
-
-#[test]
-fn test_arithmetic_on_non_numbers() {
-    assert_eq!(
-        kinds("let x be true + false\n"),
-        vec![invalid("+", Type::Bool)]
-    );
-    assert_eq!(
-        kinds("let x be \"a\" + \"b\"\n"),
-        vec![invalid("+", Type::String)]
-    );
-    assert_eq!(
-        kinds("let x be 'a' - 'b'\n"),
-        vec![invalid("-", Type::Char)]
-    );
-    assert_eq!(
-        kinds("let x be 1 + true\n"),
-        vec![mismatched("+", Type::I32, Type::Bool)]
-    );
-}
-
-#[test]
-fn test_unary_operators() {
-    ok("let a be -1\nlet b be -1.5\nlet c be not true\nlet d be - -2\n");
-    assert_eq!(kinds("let x be -true\n"), vec![invalid("-", Type::Bool)]);
-    assert_eq!(kinds("let x be -\"a\"\n"), vec![invalid("-", Type::String)]);
-    assert_eq!(kinds("let x be not 1\n"), vec![invalid("not", Type::I32)]);
-}
-
-#[test]
-fn test_comparisons_produce_bool() {
-    ok("let a: bool be 1 is less than 2\nlet b: bool be 1.5 is at least 0.5\nlet c: bool be 'a' is at most 'z'\n");
-    ok("let a be \"x\" is equal to \"y\"\nlet b be true is not equal to false\nlet c be 'a' is equal to 'b'\n");
-}
-
-#[test]
-fn test_comparison_operand_types_must_match() {
-    assert_eq!(
-        kinds("let x be 1 is less than 2.0\n"),
-        vec![mismatched("is less than", Type::I32, Type::F32)]
-    );
-    assert_eq!(
-        kinds("let x be 1 is equal to \"1\"\n"),
-        vec![mismatched("is equal to", Type::I32, Type::String)]
-    );
-}
-
-#[test]
-fn test_ordering_is_only_for_numbers_and_chars() {
-    assert_eq!(
-        kinds("let x be \"a\" is less than \"b\"\n"),
-        vec![invalid("is less than", Type::String)]
-    );
-    assert_eq!(
-        kinds("let x be true is greater than false\n"),
-        vec![invalid("is greater than", Type::Bool)]
-    );
+fn test_nan_is_never_equal_or_ordered() {
+    assert_eq!(run("show 0.0 / 0.0 is equal to 0.0 / 0.0\n"), "false\n");
+    assert_eq!(run("show 0.0 / 0.0 is not equal to 0.0 / 0.0\n"), "true\n");
+    assert_eq!(run("show 0.0 / 0.0 is less than 1.0\n"), "false\n");
+    assert_eq!(run("show 0.0 / 0.0 is at least 1.0\n"), "false\n");
 }
 
 #[test]
 fn test_logical_operators() {
-    ok("let a be true and false or true\nlet b be 1 is equal to 1 and 2 is less than 3\n");
+    assert_eq!(run("show true and false\n"), "false\n");
+    assert_eq!(run("show true or false\n"), "true\n");
+    assert_eq!(run("show not true\n"), "false\n");
+    assert_eq!(run("show not (1 is equal to 2)\n"), "true\n");
+    assert_eq!(run("show true or false and false\n"), "true\n");
+}
+
+#[test]
+fn test_and_or_skip_the_right_side_when_decided() {
+    assert_eq!(run("show false and 1 / 0 is equal to 0\n"), "false\n");
+    assert_eq!(run("show true or 1 / 0 is equal to 0\n"), "true\n");
     assert_eq!(
-        kinds("let x be 1 and true\n"),
-        vec![mismatched("and", Type::I32, Type::Bool)]
+        error_kind("show true and 1 / 0 is equal to 0\n"),
+        RuntimeErrorKind::DivisionByZero
     );
-    assert_eq!(kinds("let x be 1 or 2\n"), vec![invalid("or", Type::I32)]);
-}
-
-#[test]
-fn test_matrix_multiply_needs_tensors() {
-    assert_eq!(kinds("let x be 1 @ 2\n"), vec![invalid("@", Type::I32)]);
-}
-
-#[test]
-fn test_grouping_keeps_the_type() {
-    ok("let x: i32 be (1 + 2) * 3\nlet y: bool be (1 is less than 2)\n");
+    assert_eq!(
+        error_kind("show false or 1 / 0 is equal to 0\n"),
+        RuntimeErrorKind::DivisionByZero
+    );
 }
 
 // ----------------------------------------------------------
-// Conditions, ranges, and loops
+// Variables and scopes
 // ----------------------------------------------------------
 
 #[test]
-fn test_conditions_must_be_bool() {
-    ok("when 1 is equal to 1:\n    show 1\nrepeat while true:\n    show 1\n");
+fn test_variables_and_assignment() {
     assert_eq!(
-        kinds("when 1:\n    show 1\n"),
-        vec![SemanticErrorKind::ConditionNotBool { found: Type::I32 }]
-    );
-    assert_eq!(
-        kinds("repeat while \"yes\":\n    show 1\n"),
-        vec![SemanticErrorKind::ConditionNotBool {
-            found: Type::String
-        }]
-    );
-    assert_eq!(
-        kinds("when true:\n    show 1\notherwise when 0:\n    show 2\n"),
-        vec![SemanticErrorKind::ConditionNotBool { found: Type::I32 }]
+        run("let x be 5\nvar y be x * 2\nset y to y + 1\nshow y\n"),
+        "11\n"
     );
 }
 
 #[test]
-fn test_loop_variable_is_i32() {
-    ok("repeat for each i in 0..10:\n    let k: i32 be i\n");
+fn test_constants() {
+    assert_eq!(run("define N as 3 * 4\nshow N\n"), "12\n");
+}
+
+#[test]
+fn test_value_is_evaluated_before_the_name_exists() {
     assert_eq!(
-        kinds("repeat for each i in 0..10:\n    let k: f32 be i\n"),
-        vec![mismatch(Type::F32, Type::I32)]
+        run("let x be 1\nwhen true:\n    let x be x + 1\n    show x\nshow x\n"),
+        "2\n1\n"
     );
 }
 
 #[test]
-fn test_range_bounds_must_be_integers() {
+fn test_shadowing_does_not_change_the_outer_variable() {
     assert_eq!(
-        kinds("let r be 0.0..1.0\n"),
-        vec![
-            SemanticErrorKind::RangeBoundNotInteger { found: Type::F32 },
-            SemanticErrorKind::RangeBoundNotInteger { found: Type::F32 },
-        ]
-    );
-    ok("let n be 5\nlet r be 0..n + 1\n");
-}
-
-#[test]
-fn test_range_can_be_stored_and_iterated() {
-    ok("let r be 0..3\nrepeat for each i in r:\n    show i\n");
-}
-
-#[test]
-fn test_only_ranges_can_be_iterated() {
-    assert_eq!(
-        kinds("repeat for each i in 5:\n    show i\n"),
-        vec![SemanticErrorKind::NotIterable { found: Type::I32 }]
+        run("let x be 1\nwhen true:\n    let x be 2\n    show x\nshow x\n"),
+        "2\n1\n"
     );
 }
 
 #[test]
-fn test_loop_body_is_still_checked_after_a_bad_iterable() {
-    let errors = kinds("repeat for each i in 5:\n    let x: bool be i\n");
+fn test_assignment_reaches_the_variable_in_an_outer_block() {
+    assert_eq!(
+        run("var x be 1\nwhen true:\n    set x to 5\nshow x\n"),
+        "5\n"
+    );
+}
 
-    // `i` has no known type, so the body adds no second error.
-    assert_eq!(errors.len(), 1);
+#[test]
+fn test_assignment_changes_the_nearest_variable() {
+    assert_eq!(
+        run("var x be 1\nwhen true:\n    var x be 10\n    set x to 20\n    show x\nshow x\n"),
+        "20\n1\n"
+    );
 }
 
 // ----------------------------------------------------------
-// Assignment
+// Control flow
 // ----------------------------------------------------------
 
 #[test]
-fn test_assignment_types() {
-    ok("var x be 1\nset x to 2\nset x to x + 1\n");
+fn test_when_otherwise_chain() {
+    let program = |n: i32| {
+        format!(
+            "let n be {n}\nwhen n is less than 0:\n    show \"negative\"\notherwise when n is equal to 0:\n    show \"zero\"\notherwise when n is less than 10:\n    show \"small\"\notherwise:\n    show \"large\"\n"
+        )
+    };
+
+    assert_eq!(run(&program(-5)), "negative\n");
+    assert_eq!(run(&program(0)), "zero\n");
+    assert_eq!(run(&program(7)), "small\n");
+    assert_eq!(run(&program(70)), "large\n");
+}
+
+#[test]
+fn test_only_the_first_true_branch_runs() {
     assert_eq!(
-        kinds("var x be 1\nset x to 2.0\n"),
-        vec![mismatch(Type::I32, Type::F32)]
+        run("when true:\n    show 1\notherwise when true:\n    show 2\notherwise:\n    show 3\n"),
+        "1\n"
+    );
+}
+
+#[test]
+fn test_a_condition_without_otherwise_can_skip() {
+    assert_eq!(run("when false:\n    show 1\nshow 2\n"), "2\n");
+}
+
+#[test]
+fn test_while_loop() {
+    assert_eq!(
+        run("var total be 0\nvar i be 1\nrepeat while i is at most 5:\n    set total to total + i\n    set i to i + 1\nshow total\n"),
+        "15\n"
+    );
+    assert_eq!(run("repeat while false:\n    show 1\nshow 2\n"), "2\n");
+}
+
+#[test]
+fn test_for_loop_over_a_range() {
+    assert_eq!(
+        run("repeat for each i in 0..4:\n    show i\n"),
+        "0\n1\n2\n3\n"
+    );
+}
+
+#[test]
+fn test_range_end_is_exclusive_and_may_be_empty() {
+    assert_eq!(
+        run("repeat for each i in 3..3:\n    show i\nshow \"done\"\n"),
+        "done\n"
     );
     assert_eq!(
-        kinds("var s: String be \"a\"\nset s to 'b'\n"),
-        vec![mismatch(Type::String, Type::Char)]
+        run("repeat for each i in 5..1:\n    show i\nshow \"done\"\n"),
+        "done\n"
+    );
+    assert_eq!(
+        run("repeat for each i in -2..1:\n    show i\n"),
+        "-2\n-1\n0\n"
+    );
+}
+
+#[test]
+fn test_range_bounds_are_expressions() {
+    assert_eq!(
+        run("let n be 2\nrepeat for each i in n..n * 2 + 1:\n    show i\n"),
+        "2\n3\n4\n"
+    );
+}
+
+#[test]
+fn test_a_range_can_be_stored() {
+    assert_eq!(
+        run("let r be 1..3\nrepeat for each i in r:\n    show i\n"),
+        "1\n2\n"
+    );
+}
+
+#[test]
+fn test_nested_loops() {
+    assert_eq!(
+        run("repeat for each i in 1..3:\n    repeat for each j in 1..3:\n        show i * j\n"),
+        "1\n2\n2\n4\n"
+    );
+}
+
+#[test]
+fn test_names_declared_in_a_loop_start_fresh_each_time() {
+    assert_eq!(
+        run("repeat for each i in 0..3:\n    var acc be 0\n    set acc to acc + i\n    show acc\n"),
+        "0\n1\n2\n"
+    );
+}
+
+#[test]
+fn test_loop_variable_does_not_leak_into_the_next_run() {
+    assert_eq!(
+        run("repeat for each i in 0..2:\n    show i\nrepeat for each i in 5..7:\n    show i\n"),
+        "0\n1\n5\n6\n"
     );
 }
 
@@ -345,282 +349,249 @@ fn test_assignment_types() {
 // Functions
 // ----------------------------------------------------------
 
+const FACTORIAL: &str = "define function factorial(n: i32) returns i32:\n    when n is at most 1:\n        return 1\n    return n * factorial(n - 1)\n";
+
 #[test]
-fn test_function_with_matching_types() {
-    ok(&format!("{ADD}let r: i32 be add(1, 2)\nshow add(r, 3)\n"));
+fn test_recursive_function() {
+    assert_eq!(
+        run(&format!("{FACTORIAL}show factorial(10)\n")),
+        "3628800\n"
+    );
+    assert_eq!(run(&format!("{FACTORIAL}show factorial(1)\n")), "1\n");
 }
 
 #[test]
-fn test_call_result_type() {
+fn test_recursion_overflow_is_reported() {
     assert_eq!(
-        kinds(&format!("{ADD}let r: f32 be add(1, 2)\n")),
-        vec![mismatch(Type::F32, Type::I32)]
+        error_kind(&format!("{FACTORIAL}show factorial(13)\n")),
+        RuntimeErrorKind::IntegerOverflow
     );
 }
 
 #[test]
-fn test_argument_type_mismatch() {
+fn test_fibonacci() {
+    let source = "define function fib(n: i32) returns i32:\n    when n is less than 2:\n        return n\n    return fib(n - 1) + fib(n - 2)\nshow fib(15)\n";
+
+    assert_eq!(run(source), "610\n");
+}
+
+#[test]
+fn test_function_called_before_its_definition() {
     assert_eq!(
-        kinds(&format!("{ADD}show add(1, 2.0)\n")),
-        vec![SemanticErrorKind::ArgumentTypeMismatch {
-            function: "add".to_string(),
-            position: 2,
-            expected: Type::I32,
-            found: Type::F32,
-        }]
+        run("show twice(4)\ndefine function twice(n: i32) returns i32:\n    return n * 2\n"),
+        "8\n"
     );
 }
 
 #[test]
-fn test_every_wrong_argument_is_reported() {
-    let errors = kinds(&format!("{ADD}show add(true, \"x\")\n"));
-
-    assert_eq!(errors.len(), 2);
-}
-
-#[test]
-fn test_return_type_mismatch() {
+fn test_function_inside_a_block_is_declared_first() {
     assert_eq!(
-        kinds("define function f() returns f32:\n    return 1\n"),
-        vec![SemanticErrorKind::ReturnTypeMismatch {
-            expected: Type::F32,
-            found: Type::I32
-        }]
-    );
-    assert_eq!(
-        kinds("define function f() returns i32:\n    return true\n"),
-        vec![SemanticErrorKind::ReturnTypeMismatch {
-            expected: Type::I32,
-            found: Type::Bool
-        }]
+        run("when true:\n    show inner()\n    define function inner() returns i32:\n        return 7\n"),
+        "7\n"
     );
 }
 
 #[test]
-fn test_return_without_value_needs_no_returns_type() {
-    ok("define function f():\n    show 1\n    return\n");
+fn test_function_without_a_return_type() {
     assert_eq!(
-        kinds("define function f() returns i32:\n    return\n"),
-        vec![SemanticErrorKind::MissingReturnValue {
-            expected: Type::I32
-        }]
+        run("define function greet(name: String):\n    show name\n    show \"!\"\ngreet(\"a\")\ngreet(\"b\")\n"),
+        "a\n!\nb\n!\n"
     );
 }
 
 #[test]
-fn test_function_without_returns_cannot_return_a_value() {
+fn test_bare_return_ends_a_function() {
     assert_eq!(
-        kinds("define function f():\n    return 1\n"),
-        vec![SemanticErrorKind::ReturnValueInVoidFunction]
+        run("define function f(n: i32):\n    when n is equal to 0:\n        return\n    show n\nf(0)\nf(1)\n"),
+        "1\n"
     );
 }
 
 #[test]
-fn test_calls_that_return_nothing() {
-    let void = "define function say():\n    show 1\n";
+fn test_return_leaves_loops_and_blocks() {
+    let source = "define function first_over(limit: i32) returns i32:\n    repeat for each i in 0..100:\n        when i * i is greater than limit:\n            return i\n    return -1\n";
 
-    ok(&format!("{void}say()\n"));
+    assert_eq!(run(&format!("{source}show first_over(50)\n")), "8\n");
+    assert_eq!(run(&format!("{source}show first_over(100000)\n")), "-1\n");
+}
+
+#[test]
+fn test_return_inside_a_while_loop() {
     assert_eq!(
-        kinds(&format!("{void}let x be say()\n")),
-        vec![SemanticErrorKind::VoidValue]
-    );
-    assert_eq!(
-        kinds(&format!("{void}show say()\n")),
-        vec![SemanticErrorKind::VoidValue]
-    );
-    // One error, not a second one for the addition.
-    assert_eq!(
-        kinds(&format!("{void}let x be say() + 1\n")),
-        vec![SemanticErrorKind::VoidValue]
+        run("define function f() returns i32:\n    var n be 0\n    repeat while true:\n        set n to n + 1\n        when n is equal to 4:\n            return n\nshow f()\n"),
+        "4\n"
     );
 }
 
 #[test]
-fn test_function_used_before_its_definition() {
-    ok("let x: i32 be f()\ndefine function f() returns i32:\n    return 1\n");
-}
-
-#[test]
-fn test_recursion_is_typed() {
-    ok("define function f(n: i32) returns i32:\n    when n is at most 0:\n        return 0\n    return f(n - 1)\n");
-}
-
-#[test]
-fn test_unknown_types_in_signatures_are_reported_once() {
+fn test_result_of_a_call_statement_is_discarded() {
     assert_eq!(
-        kinds("define function f(a: Foo) returns Bar:\n    return a\n").len(),
-        2
+        run("define function f() returns i32:\n    return 1\nf()\nshow 2\n"),
+        "2\n"
     );
 }
 
 #[test]
-fn test_parameters_are_typed_inside_the_body() {
+fn test_arguments_are_evaluated_left_to_right() {
     assert_eq!(
-        kinds("define function f(a: i32) returns bool:\n    return a\n"),
-        vec![SemanticErrorKind::ReturnTypeMismatch {
-            expected: Type::Bool,
-            found: Type::I32
-        }]
+        run("define function tick(n: i32) returns i32:\n    show n\n    return n\ndefine function add(a: i32, b: i32) returns i32:\n    return a + b\nshow add(tick(1), tick(2))\n"),
+        "1\n2\n3\n"
     );
 }
 
 #[test]
-fn test_nested_function_restores_the_outer_return_type() {
-    ok("\
-define function outer() returns i32:
-    define function inner() returns bool:
-        return true
-    return 1
-");
-}
-
-#[test]
-fn test_function_is_not_a_value() {
-    assert_eq!(
-        kinds("define function f() returns i32:\n    return 1\nlet g be f\n"),
-        vec![SemanticErrorKind::NotAValue {
-            name: "f".to_string()
-        }]
-    );
-}
-
-#[test]
-fn test_calling_a_non_function() {
-    assert_eq!(
-        kinds("let x be 1\nshow x(2)\n"),
-        vec![SemanticErrorKind::ExpressionNotCallable { found: Type::I32 }]
-    );
-    assert_eq!(
-        kinds("define function f() returns i32:\n    return 1\nshow f()(2)\n"),
-        vec![SemanticErrorKind::ExpressionNotCallable { found: Type::I32 }]
-    );
-}
-
-#[test]
-fn test_the_spec_example_with_f32_parameters() {
-    let function = "\
-define function calculate_accuracy(correct: f32, total: f32) returns f32:
-    return correct / total
-";
-
-    ok(&format!("{function}show calculate_accuracy(90.0, 100.0)\n"));
-    assert_eq!(
-        kinds(&format!("{function}show calculate_accuracy(90, 100)\n")).len(),
-        2
-    );
-}
-
-// ----------------------------------------------------------
-// Cascading errors
-// ----------------------------------------------------------
-
-#[test]
-fn test_one_mistake_is_reported_once() {
-    // `1 + true` fails; the `when` condition then has no known type and adds nothing.
-    assert_eq!(kinds("when 1 + true:\n    show 1\n").len(), 1);
-    // The failed value gives `x` an unknown type, so using `x` later adds nothing.
-    assert_eq!(
-        kinds("let x be 1 + true\nlet y: bool be x\nshow x + 1\n").len(),
-        1
-    );
-}
-
-#[test]
-fn test_comparison_still_gives_bool_after_an_operand_error() {
-    // The comparison fails, but the result is still bool, so this is fine.
-    assert_eq!(kinds("let b: bool be 1 is less than \"a\"\n").len(), 1);
-}
-
-// ----------------------------------------------------------
-// Full pipeline
-// ----------------------------------------------------------
-
-#[test]
-fn test_check_reports_name_errors_before_type_errors() {
-    let program = parse("let x: f32 be 1\nshow y\n").unwrap();
-    let errors = check(&program).unwrap_err();
-
-    assert_eq!(errors.len(), 1);
-    assert!(matches!(
-        errors[0].kind,
-        SemanticErrorKind::UndefinedName { .. }
-    ));
-}
-
-#[test]
-fn test_check_reports_type_errors_when_names_are_valid() {
-    let program = parse("let x: f32 be 1\n").unwrap();
-    let errors = check(&program).unwrap_err();
-
-    assert_eq!(errors[0].kind, mismatch(Type::F32, Type::I32));
-}
-
-#[test]
-fn test_check_types_alone_skips_unknown_names() {
-    ok("let a be missing + 1\nshow missing\n");
-}
-
-#[test]
-fn test_errors_are_sorted_by_position() {
-    let errors =
-        run_types("let a: bool be 1\nlet b: i32 be true\nlet c: char be 1.5\n").unwrap_err();
-    let lines: Vec<usize> = errors.iter().map(|e| e.span.start.line).collect();
-
-    assert_eq!(lines, vec![1, 2, 3]);
-}
-
-#[test]
-fn test_error_message_and_position() {
-    let errors = run_types("let x: f32 be 1\n").unwrap_err();
-
-    assert_eq!(
-        errors[0].to_string(),
-        "expected f32, found i32 (there is no implicit conversion between i32 and f32) at line 1, column 15"
-    );
-
-    let errors = run_types("let x: i32 be true\n").unwrap_err();
-
-    assert_eq!(
-        errors[0].to_string(),
-        "expected i32, found bool at line 1, column 15"
-    );
-}
-
-#[test]
-fn test_operator_error_message() {
-    let errors = run_types("let x be 1 + true\n").unwrap_err();
-
-    assert_eq!(
-        errors[0].to_string(),
-        "operator `+` cannot be applied to i32 and bool at line 1, column 10"
-    );
-}
-
-#[test]
-fn test_realistic_program() {
+fn test_function_sees_its_own_scope_not_the_callers() {
+    // `f` uses the global N. `g` has its own N, but that must not leak into `f`.
     let source = "\
-use ml
-define EPOCHS as 100
-let learning_rate: f32 be 0.001
-var loss: f32 be 1.0
-
-define function accuracy(correct: f32, total: f32) returns f32:
-    when total is equal to 0.0:
-        return 0.0
-    return correct / total
-
-repeat for each epoch in 0..EPOCHS:
-    set loss to loss - learning_rate
-    when loss is less than 0.01 and epoch is at least 10:
-        show accuracy(90.0, 100.0)
-    otherwise:
-        show loss
+define N as 10
+define function f() returns i32:
+    return N
+define function g() returns i32:
+    let N be 99
+    return f()
+show g()
+show N
 ";
 
-    let program = parse(source).unwrap();
+    assert_eq!(run(source), "10\n10\n");
+}
 
-    if let Err(errors) = check(&program) {
-        panic!("{errors:?}");
+#[test]
+fn test_nested_function_sees_enclosing_constants() {
+    let source = "\
+define function outer() returns i32:
+    define K as 5
+    define function inner() returns i32:
+        return K * 2
+    return inner()
+show outer()
+";
+
+    assert_eq!(run(source), "10\n");
+}
+
+#[test]
+fn test_each_call_has_its_own_variables() {
+    let source = "\
+define function count(n: i32) returns i32:
+    var total be 0
+    repeat for each i in 0..n:
+        set total to total + 1
+    return total
+show count(3)
+show count(5)
+show count(3)
+";
+
+    assert_eq!(run(source), "3\n5\n3\n");
+}
+
+#[test]
+fn test_function_used_before_a_constant_it_needs_is_defined() {
+    let source = "show f()\ndefine N as 1\ndefine function f() returns i32:\n    return N\n";
+
+    assert_eq!(
+        error_kind(source),
+        RuntimeErrorKind::UninitializedName {
+            name: "N".to_string()
+        }
+    );
+}
+
+// ----------------------------------------------------------
+// Call depth
+// ----------------------------------------------------------
+
+const COUNT_DOWN: &str = "define function down(n: i32) returns i32:\n    when n is equal to 0:\n        return 0\n    return down(n - 1)\n";
+
+#[test]
+fn test_the_deepest_allowed_call_chain() {
+    // down(999) makes exactly 1000 nested calls.
+    assert_eq!(MAX_CALL_DEPTH, 1000);
+    assert_eq!(run(&format!("{COUNT_DOWN}show down(999)\n")), "0\n");
+}
+
+#[test]
+fn test_one_call_too_many() {
+    assert_eq!(
+        error_kind(&format!("{COUNT_DOWN}show down(1000)\n")),
+        RuntimeErrorKind::StackOverflow { limit: 1000 }
+    );
+}
+
+#[test]
+fn test_infinite_recursion_is_an_error_not_a_crash() {
+    assert_eq!(
+        error_kind("define function f() returns i32:\n    return f()\nshow f()\n"),
+        RuntimeErrorKind::StackOverflow { limit: 1000 }
+    );
+}
+
+#[test]
+fn test_deep_recursion_inside_nested_blocks_and_expressions() {
+    let source = "\
+define function sum(n: i32) returns i32:
+    repeat while true:
+        when n is equal to 0:
+            return 0
+        otherwise:
+            return n + (1 * (0 + sum(n - 1)))
+show sum(999)
+";
+
+    assert_eq!(run(source), "499500\n");
+}
+
+// ----------------------------------------------------------
+// Errors
+// ----------------------------------------------------------
+
+#[test]
+fn test_output_before_a_runtime_error_is_kept() {
+    let (output, error) = run_failing("show 1\nshow 2\nshow 1 / 0\nshow 3\n");
+
+    assert_eq!(output, "1\n2\n");
+    assert_eq!(error.kind, RuntimeErrorKind::DivisionByZero);
+}
+
+#[test]
+fn test_runtime_error_position_is_the_failing_expression() {
+    let (_, error) = run_failing("let a be 5\nshow a / (a - 5)\n");
+
+    assert_eq!(error.span.start.line, 2);
+    assert_eq!(error.span.start.column, 6);
+    assert_eq!(error.to_string(), "division by zero at line 2, column 6");
+}
+
+#[test]
+fn test_stack_overflow_points_at_the_call() {
+    let (_, error) = run_failing("define function f() returns i32:\n    return f()\nshow f()\n");
+
+    assert_eq!(error.span.start.line, 2);
+}
+
+#[test]
+fn test_compile_errors_stop_the_program_before_it_runs() {
+    let mut output = Vec::new();
+    let result = run_source("show 1\nshow missing\n", &mut output);
+
+    assert!(matches!(result, Err(RunError::Compile(ref d)) if d.len() == 1));
+    assert!(
+        output.is_empty(),
+        "nothing may run when the program has errors"
+    );
+}
+
+#[test]
+fn test_runtime_error_becomes_a_diagnostic() {
+    let mut output = Vec::new();
+
+    match run_source("show 1 / 0\n", &mut output) {
+        Err(RunError::Runtime(Diagnostic { label, message, .. })) => {
+            assert_eq!(label, "runtime error");
+            assert_eq!(message, "division by zero");
+        }
+        other => panic!("unexpected result: {other:?}"),
     }
 }
 
@@ -629,627 +600,572 @@ repeat for each epoch in 0..EPOCHS:
 // ----------------------------------------------------------
 
 #[test]
-fn test_array_literals_get_an_array_type() {
-    ok("let xs be [1, 2, 3]\nlet ys: Array[i32, 3] be xs\n");
-    ok("let fs: Array[f32, 2] be [1.0, 2.5]\n");
-    ok("let ss: Array[String, 1] be [\"a\"]\n");
-    ok("let m be [[1, 2], [3, 4]]\nlet n: Array[Array[i32, 2], 2] be m\n");
+fn test_show_arrays() {
+    assert_eq!(run("show [1, 2, 3]\n"), "[1, 2, 3]\n");
+    assert_eq!(run("show [1.0, 2.5]\n"), "[1.0, 2.5]\n");
+    assert_eq!(run("show [true, false]\n"), "[true, false]\n");
+    assert_eq!(run("show [[1, 2], [3, 4]]\n"), "[[1, 2], [3, 4]]\n");
 }
 
 #[test]
-fn test_array_length_is_part_of_the_type() {
+fn test_text_inside_an_array_is_quoted() {
+    assert_eq!(run("show [\"a\", \"b\"]\n"), "[\"a\", \"b\"]\n");
+    assert_eq!(run("show ['x', 'y']\n"), "['x', 'y']\n");
+    assert_eq!(run("show [\"say \\\"hi\\\"\"]\n"), "[\"say \\\"hi\\\"\"]\n");
+    // On its own, text is still shown without quotes.
+    assert_eq!(run("let xs be [\"a\"]\nshow xs[0]\n"), "a\n");
+}
+
+#[test]
+fn test_reading_elements() {
     assert_eq!(
-        kinds("let xs: Array[i32, 2] be [1, 2, 3]\n"),
-        vec![mismatch(array(Type::I32, 2), array(Type::I32, 3))]
+        run("let xs be [10, 20, 30]\nshow xs[0]\nshow xs[2]\nlet i be 1\nshow xs[i]\nshow xs[i + 1]\n"),
+        "10\n30\n20\n30\n"
     );
+    assert_eq!(run("show [[1, 2], [3, 4]][1][0]\n"), "3\n");
+    assert_eq!(run("let m be [[1, 2], [3, 4]]\nshow m[0]\n"), "[1, 2]\n");
 }
 
 #[test]
-fn test_array_element_type_is_part_of_the_type() {
+fn test_changing_elements() {
     assert_eq!(
-        kinds("let xs: Array[f32, 2] be [1, 2]\n"),
-        vec![mismatch(array(Type::F32, 2), array(Type::I32, 2))]
-    );
-}
-
-#[test]
-fn test_array_elements_must_have_the_same_type() {
-    assert_eq!(
-        kinds("let xs be [1, 2.0]\n"),
-        vec![mismatch(Type::I32, Type::F32)]
-    );
-    assert_eq!(kinds("let xs be [1, true, 3]\n").len(), 1);
-    assert_eq!(kinds("let xs be [[1, 2], [3]]\n").len(), 1);
-}
-
-#[test]
-fn test_empty_array_is_not_supported() {
-    assert_eq!(
-        kinds("let xs be []\n"),
-        vec![SemanticErrorKind::EmptyArrayLiteral]
-    );
-}
-
-#[test]
-fn test_arrays_of_ranges_are_rejected() {
-    assert_eq!(
-        kinds("let xs be [0..2]\n"),
-        vec![SemanticErrorKind::InvalidElementType { found: Type::Range }]
-    );
-}
-
-#[test]
-fn test_array_type_arguments() {
-    for source in [
-        "let x: Array[i32] be [1]\n",
-        "let x: Array[3, i32] be [1]\n",
-        "let x: Array[i32, 3, 4] be [1]\n",
-        "let x: Array[i32, i32] be [1]\n",
-    ] {
-        assert!(
-            matches!(
-                kinds(source)[..],
-                [SemanticErrorKind::InvalidTypeArguments { .. }]
-            ),
-            "source: {source:?}"
-        );
-    }
-}
-
-#[test]
-fn test_array_length_limits() {
-    assert_eq!(
-        kinds("let x: Array[i32, 0] be [1]\n"),
-        vec![SemanticErrorKind::InvalidArrayLength]
+        run("var xs be [1, 2, 3]\nset xs[1] to 20\nset xs[2] to xs[0] + xs[1]\nshow xs\n"),
+        "[1, 20, 21]\n"
     );
     assert_eq!(
-        kinds("let x: Array[i32, 2147483648] be [1]\n"),
-        vec![SemanticErrorKind::InvalidArrayLength]
+        run("var m be [[1, 2], [3, 4]]\nset m[1][0] to 30\nshow m\n"),
+        "[[1, 2], [30, 4]]\n"
+    );
+    assert_eq!(
+        run("var m be [[1, 2], [3, 4]]\nset m[0] to [7, 8]\nshow m\n"),
+        "[[7, 8], [3, 4]]\n"
+    );
+    assert_eq!(
+        run("var xs be [1, 2]\nset xs to [3, 4]\nshow xs\n"),
+        "[3, 4]\n"
     );
 }
 
 #[test]
-fn test_unknown_element_type_in_an_array_type() {
+fn test_index_is_evaluated_before_the_value() {
+    let source = "\
+define function tick(n: i32) returns i32:
+    show n
+    return n
+var xs be [0, 0, 0]
+set xs[tick(1)] to tick(2)
+";
+
+    assert_eq!(run(source), "1\n2\n");
+}
+
+#[test]
+fn test_assigning_an_array_copies_it() {
     assert_eq!(
-        kinds("let x: Array[Foo, 3] be [1, 2, 3]\n"),
-        vec![SemanticErrorKind::UnknownType {
-            name: "Foo".to_string()
-        }]
+        run("var a be [1, 2, 3]\nvar b be a\nset b[0] to 99\nshow a\nshow b\n"),
+        "[1, 2, 3]\n[99, 2, 3]\n"
+    );
+    assert_eq!(
+        run("var a be [1, 2, 3]\nlet b be a\nset a[0] to 99\nshow a\nshow b\n"),
+        "[99, 2, 3]\n[1, 2, 3]\n"
     );
 }
 
 #[test]
-fn test_indexing() {
-    ok("let xs be [1, 2, 3]\nlet a: i32 be xs[0]\nlet b: i32 be xs[a]\n");
-    ok("let m be [[1, 2], [3, 4]]\nlet row: Array[i32, 2] be m[0]\nlet v: i32 be m[0][1]\n");
-    ok("let xs be [1.5]\nlet v: f32 be xs[0]\n");
-}
-
-#[test]
-fn test_index_must_be_an_integer() {
+fn test_a_row_taken_from_a_matrix_is_a_copy() {
     assert_eq!(
-        kinds("let xs be [1, 2]\nshow xs[1.5]\n"),
-        vec![SemanticErrorKind::IndexNotInteger { found: Type::F32 }]
-    );
-    assert_eq!(
-        kinds("let xs be [1, 2]\nshow xs[true]\n"),
-        vec![SemanticErrorKind::IndexNotInteger { found: Type::Bool }]
+        run("var m be [[1, 2], [3, 4]]\nvar row be m[0]\nset row[0] to 99\nshow m\nshow row\n"),
+        "[[1, 2], [3, 4]]\n[99, 2]\n"
     );
 }
 
 #[test]
-fn test_only_arrays_can_be_indexed() {
-    assert_eq!(
-        kinds("let a be 5\nshow a[0]\n"),
-        vec![SemanticErrorKind::NotIndexable { found: Type::I32 }]
-    );
-    assert_eq!(
-        kinds("let s be \"abc\"\nshow s[0]\n"),
-        vec![SemanticErrorKind::NotIndexable {
-            found: Type::String
-        }]
-    );
-}
+fn test_a_function_gets_a_copy_and_can_return_a_changed_one() {
+    let source = "\
+define function with_first(xs: Array[i32, 3], v: i32) returns Array[i32, 3]:
+    var copy be xs
+    set copy[0] to v
+    return copy
+let a be [1, 2, 3]
+let b be with_first(a, 9)
+show a
+show b
+";
 
-#[test]
-fn test_literal_index_outside_the_array_is_a_compile_error() {
-    let outside =
-        |index: i64| vec![SemanticErrorKind::ConstantIndexOutOfBounds { index, length: 3 }];
-
-    ok("let xs be [1, 2, 3]\nshow xs[0]\nshow xs[2]\n");
-    assert_eq!(kinds("let xs be [1, 2, 3]\nshow xs[3]\n"), outside(3));
-    assert_eq!(kinds("let xs be [1, 2, 3]\nshow xs[-1]\n"), outside(-1));
-}
-
-#[test]
-fn test_computed_index_is_left_to_run_time() {
-    ok("let xs be [1, 2, 3]\nlet i be 10\nshow xs[i]\nshow xs[1 + 5]\n");
-}
-
-#[test]
-fn test_assigning_to_an_element() {
-    ok("var xs be [1, 2, 3]\nset xs[0] to 5\nset xs[1] to xs[2] + 1\n");
-    ok("var m be [[1, 2], [3, 4]]\nset m[0][1] to 9\nset m[1] to [7, 8]\n");
-}
-
-#[test]
-fn test_element_assignment_types() {
-    assert_eq!(
-        kinds("var xs be [1, 2]\nset xs[0] to 2.0\n"),
-        vec![mismatch(Type::I32, Type::F32)]
-    );
-    assert_eq!(
-        kinds("var m be [[1, 2], [3, 4]]\nset m[0] to [7]\n"),
-        vec![mismatch(array(Type::I32, 2), array(Type::I32, 1))]
-    );
-    assert_eq!(
-        kinds("var xs be [1, 2]\nset xs[5] to 1\n"),
-        vec![SemanticErrorKind::ConstantIndexOutOfBounds {
-            index: 5,
-            length: 2
-        }]
-    );
-    assert_eq!(
-        kinds("var a be 1\nset a[0] to 1\n"),
-        vec![SemanticErrorKind::NotIndexable { found: Type::I32 }]
-    );
-}
-
-#[test]
-fn test_assigning_a_whole_array() {
-    ok("var xs be [1, 2]\nset xs to [3, 4]\n");
-    assert_eq!(
-        kinds("var xs be [1, 2]\nset xs to [3, 4, 5]\n"),
-        vec![mismatch(array(Type::I32, 2), array(Type::I32, 3))]
-    );
+    assert_eq!(run(source), "[1, 2, 3]\n[9, 2, 3]\n");
 }
 
 #[test]
 fn test_repeating_over_an_array() {
-    ok("repeat for each x in [1, 2, 3]:\n    let y: i32 be x\n");
-    ok("let names be [\"a\", \"b\"]\nrepeat for each n in names:\n    let s: String be n\n");
-    ok("repeat for each row in [[1, 2], [3, 4]]:\n    let r: Array[i32, 2] be row\n");
     assert_eq!(
-        kinds("repeat for each x in [1.0]:\n    let k: i32 be x\n"),
-        vec![mismatch(Type::I32, Type::F32)]
+        run("repeat for each x in [3, 1, 2]:\n    show x\n"),
+        "3\n1\n2\n"
+    );
+    assert_eq!(
+        run("repeat for each row in [[1, 2], [3, 4]]:\n    show row\n"),
+        "[1, 2]\n[3, 4]\n"
+    );
+    assert_eq!(
+        run("var total be 0\nrepeat for each x in [1, 2, 3, 4]:\n    set total to total + x\nshow total\n"),
+        "10\n"
     );
 }
 
 #[test]
-fn test_length_gives_an_i32() {
-    ok("let xs be [1, 2]\nlet n: i32 be length(xs)\nlet m: i32 be length([[1], [2]])\n");
-    ok("let xs be [1, 2]\nrepeat for each i in 0..length(xs):\n    show xs[i]\n");
-}
-
-#[test]
-fn test_length_needs_an_array() {
+fn test_changing_an_array_inside_its_own_loop_does_not_change_the_loop() {
     assert_eq!(
-        kinds("show length(5)\n"),
-        vec![SemanticErrorKind::ExpectedArray { found: Type::I32 }]
-    );
-    assert_eq!(
-        kinds("show length(\"abc\")\n"),
-        vec![SemanticErrorKind::ExpectedArray {
-            found: Type::String
-        }]
+        run("var xs be [1, 2, 3]\nrepeat for each x in xs:\n    set xs[2] to 0\n    show x\nshow xs\n"),
+        "1\n2\n3\n[1, 2, 0]\n"
     );
 }
 
 #[test]
-fn test_length_is_not_a_value() {
+fn test_length() {
+    assert_eq!(run("show length([1, 2, 3])\n"), "3\n");
+    assert_eq!(run("show length([[1, 2]])\n"), "1\n");
     assert_eq!(
-        kinds("let f be length\n"),
-        vec![SemanticErrorKind::NotAValue {
-            name: "length".to_string()
-        }]
+        run("let xs be [5, 6, 7]\nrepeat for each i in 0..length(xs):\n    show xs[i]\n"),
+        "5\n6\n7\n"
     );
 }
 
 #[test]
-fn test_a_program_may_define_its_own_length() {
-    ok("define function length(a: i32) returns i32:\n    return a\nshow length(3)\n");
-}
-
-#[test]
-fn test_arrays_as_parameters_and_results() {
-    let sum =
-        "define function sum(xs: Array[i32, 3]) returns i32:\n    return xs[0] + xs[1] + xs[2]\n";
-
-    ok(&format!(
-        "{sum}show sum([1, 2, 3])\nlet a be [4, 5, 6]\nshow sum(a)\n"
-    ));
+fn test_a_program_function_hides_length() {
     assert_eq!(
-        kinds(&format!("{sum}show sum([1, 2])\n")),
-        vec![SemanticErrorKind::ArgumentTypeMismatch {
-            function: "sum".to_string(),
-            position: 1,
-            expected: array(Type::I32, 3),
-            found: array(Type::I32, 2),
-        }]
-    );
-    ok("define function pair() returns Array[i32, 2]:\n    return [1, 2]\nlet p: Array[i32, 2] be pair()\n");
-    assert_eq!(
-        kinds("define function pair() returns Array[i32, 2]:\n    return [1.0, 2.0]\n"),
-        vec![SemanticErrorKind::ReturnTypeMismatch {
-            expected: array(Type::I32, 2),
-            found: array(Type::F32, 2),
-        }]
+        run("define function length(a: i32) returns i32:\n    return a * 2\nshow length(4)\n"),
+        "8\n"
     );
 }
 
 #[test]
-fn test_arrays_can_be_compared_for_equality_only() {
-    ok("let a: bool be [1, 2] is equal to [1, 2]\nlet b be [[1], [2]] is not equal to [[1], [3]]\n");
+fn test_array_equality() {
+    assert_eq!(run("show [1, 2] is equal to [1, 2]\n"), "true\n");
+    assert_eq!(run("show [1, 2] is equal to [1, 3]\n"), "false\n");
+    assert_eq!(run("show [1, 2] is not equal to [1, 3]\n"), "true\n");
+    assert_eq!(run("show [[1], [2]] is equal to [[1], [2]]\n"), "true\n");
+    assert_eq!(run("show [0.0 / 0.0] is equal to [0.0 / 0.0]\n"), "false\n");
+}
+
+#[test]
+fn test_arrays_in_functions() {
+    let source = "\
+define function sum(xs: Array[i32, 4]) returns i32:
+    var total be 0
+    repeat for each x in xs:
+        set total to total + x
+    return total
+show sum([1, 2, 3, 4])
+";
+
+    assert_eq!(run(source), "10\n");
+}
+
+#[test]
+fn test_index_out_of_bounds_when_reading() {
+    let (output, error) = run_failing("let xs be [1, 2, 3]\nshow 1\nlet i be 3\nshow xs[i]\n");
+
+    assert_eq!(output, "1\n");
     assert_eq!(
-        kinds("show [1, 2] is equal to [1, 2, 3]\n"),
-        vec![mismatched(
-            "is equal to",
-            array(Type::I32, 2),
-            array(Type::I32, 3)
-        )]
+        error.kind,
+        RuntimeErrorKind::IndexOutOfBounds {
+            index: 3,
+            length: 3
+        }
     );
+    assert_eq!(error.span.start.line, 4);
+    assert_eq!(error.span.start.column, 6);
+}
+
+#[test]
+fn test_negative_index() {
     assert_eq!(
-        kinds("show [1, 2] is less than [1, 3]\n"),
-        vec![invalid("is less than", array(Type::I32, 2))]
+        error_kind("let xs be [1, 2]\nlet i be 0 - 1\nshow xs[i]\n"),
+        RuntimeErrorKind::IndexOutOfBounds {
+            index: -1,
+            length: 2
+        }
     );
 }
 
 #[test]
-fn test_arithmetic_on_arrays_is_rejected() {
+fn test_index_out_of_bounds_when_changing() {
     assert_eq!(
-        kinds("show [1] + [2]\n"),
-        vec![invalid("+", array(Type::I32, 1))]
+        error_kind("var xs be [1, 2]\nlet i be 2\nset xs[i] to 5\n"),
+        RuntimeErrorKind::IndexOutOfBounds {
+            index: 2,
+            length: 2
+        }
+    );
+    assert_eq!(
+        error_kind("var m be [[1, 2], [3, 4]]\nlet j be 2\nset m[0][j] to 1\n"),
+        RuntimeErrorKind::IndexOutOfBounds {
+            index: 2,
+            length: 2
+        }
+    );
+    assert_eq!(
+        error_kind("var m be [[1, 2], [3, 4]]\nlet i be 5\nset m[i][0] to 1\n"),
+        RuntimeErrorKind::IndexOutOfBounds {
+            index: 5,
+            length: 2
+        }
     );
 }
 
 #[test]
-fn test_an_array_is_not_a_condition() {
+fn test_a_failed_change_leaves_the_array_untouched() {
+    let (output, _) = run_failing("var xs be [1, 2]\nlet i be 2\nshow xs\nset xs[i] to 5\n");
+
+    assert_eq!(output, "[1, 2]\n");
+}
+
+#[test]
+fn test_many_element_changes() {
     assert_eq!(
-        kinds("when [true]:\n    show 1\n"),
-        vec![SemanticErrorKind::ConditionNotBool {
-            found: array(Type::Bool, 1)
-        }]
+        run("var xs be [0, 0, 0]\nrepeat for each i in 0..100000:\n    set xs[0] to xs[0] + 1\nshow xs\n"),
+        "[100000, 0, 0]\n"
     );
 }
 
 #[test]
-fn test_array_errors_do_not_cascade() {
-    // The bad element is reported once; the array still has a usable type.
-    assert_eq!(
-        kinds("let xs be [1 + true, 2]\nlet n: i32 be xs[0]\n").len(),
-        1
-    );
-    // Indexing a value of unknown type says nothing more.
-    ok("let a be missing\nlet n: i32 be a[0]\n");
-    // A bad index does not hide the element type.
-    assert_eq!(kinds("let xs be [1, 2]\nlet n: bool be xs[1.5]\n").len(), 2);
+fn test_a_range_is_not_built_in_memory() {
+    // Visiting 2 billion numbers would not fit in memory if the range were stored.
+    let source = "\
+define function first_three() returns i32:
+    repeat for each i in 0..2000000000:
+        when i is equal to 3:
+            return i
+    return -1
+show first_three()
+";
+
+    assert_eq!(run(source), "3\n");
+}
+
+// ----------------------------------------------------------
+// Whole programs
+// ----------------------------------------------------------
+
+// These are written out here instead of read from examples/, so editing an
+// example program never breaks a test.
+
+#[test]
+fn test_program_hello() {
+    let source = "# The first MeliLang program\nshow \"Hello, MeliLang!\"\n\nlet name be \"Meli\"\nshow name\n";
+
+    assert_eq!(run(source), "Hello, MeliLang!\nMeli\n");
 }
 
 #[test]
-fn test_array_error_messages() {
-    let errors = run_types("let xs: Array[i32, 2] be [1, 2, 3]\n").unwrap_err();
+fn test_program_factorial_table() {
+    let source = format!("{FACTORIAL}repeat for each i in 1..8:\n    show factorial(i)\n");
 
-    assert_eq!(
-        errors[0].to_string(),
-        "expected Array[i32, 2], found Array[i32, 3] at line 1, column 26"
-    );
+    assert_eq!(run(&source), "1\n2\n6\n24\n120\n720\n5040\n");
+}
 
-    let errors = run_types("let xs be [1, 2, 3]\nshow xs[3]\n").unwrap_err();
+#[test]
+fn test_program_fizzbuzz() {
+    let source = "\
+repeat for each n in 1..16:
+    when n % 15 is equal to 0:
+        show \"FizzBuzz\"
+    otherwise when n % 3 is equal to 0:
+        show \"Fizz\"
+    otherwise when n % 5 is equal to 0:
+        show \"Buzz\"
+    otherwise:
+        show n
+";
+    let expected: Vec<String> = (1..16)
+        .map(|n| match (n % 3, n % 5) {
+            (0, 0) => "FizzBuzz".to_string(),
+            (0, _) => "Fizz".to_string(),
+            (_, 0) => "Buzz".to_string(),
+            _ => n.to_string(),
+        })
+        .collect();
 
-    assert_eq!(
-        errors[0].to_string(),
-        "index 3 is out of bounds for an array of length 3 at line 2, column 9"
-    );
+    assert_eq!(run(source), expected.join("\n") + "\n");
+}
+
+#[test]
+fn test_program_training_matches_the_same_math_in_rust() {
+    let source = "\
+define EPOCHS as 20
+define LEARNING_RATE as 0.1
+
+define function loss(w: f32) returns f32:
+    return (w - 3.0) * (w - 3.0)
+
+define function gradient(w: f32) returns f32:
+    return 2.0 * (w - 3.0)
+
+var weight: f32 be 0.0
+
+repeat for each epoch in 1..EPOCHS + 1:
+    set weight to weight - LEARNING_RATE * gradient(weight)
+    when epoch % 5 is equal to 0:
+        show epoch
+        show weight
+        show loss(weight)
+";
+
+    // The same steps in Rust, with the same f32 operations in the same order.
+    let mut weight = 0.0_f32;
+    let mut expected = String::new();
+
+    for epoch in 1..=20 {
+        weight -= 0.1_f32 * (2.0_f32 * (weight - 3.0_f32));
+
+        if epoch % 5 == 0 {
+            let loss = (weight - 3.0_f32) * (weight - 3.0_f32);
+
+            expected.push_str(&format!("{epoch}\n{weight}\n{loss}\n"));
+        }
+    }
+
+    assert_eq!(run(source), expected);
+}
+
+#[test]
+fn test_program_bubble_sort() {
+    let source = "\
+var numbers: Array[i32, 5] be [5, 2, 9, 1, 7]
+
+repeat for each pass in 0..length(numbers) - 1:
+    repeat for each i in 0..length(numbers) - 1 - pass:
+        when numbers[i] is greater than numbers[i + 1]:
+            let temp be numbers[i]
+            set numbers[i] to numbers[i + 1]
+            set numbers[i + 1] to temp
+
+show numbers
+";
+
+    assert_eq!(run(source), "[1, 2, 5, 7, 9]\n");
+}
+
+#[test]
+fn test_program_matrix_transpose() {
+    let source = "\
+let a be [[1, 2, 3], [4, 5, 6]]
+var t be [[0, 0], [0, 0], [0, 0]]
+
+repeat for each r in 0..2:
+    repeat for each c in 0..3:
+        set t[c][r] to a[r][c]
+
+show t
+";
+
+    assert_eq!(run(source), "[[1, 4], [2, 5], [3, 6]]\n");
 }
 
 // ----------------------------------------------------------
 // Tensors
 // ----------------------------------------------------------
 
-fn tensor(shape: &[usize]) -> Type {
-    Type::Tensor(shape.to_vec())
-}
-
 const A23: &str = "let a: Tensor[f32, 2, 3] be [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]\n";
 const B32: &str = "let b: Tensor[f32, 3, 2] be [[1.0, 0.0], [0.0, 1.0], [2.0, 2.0]]\n";
 
 #[test]
-fn test_tensor_type_display() {
-    assert_eq!(tensor(&[2, 3]).to_string(), "Tensor[f32, 2, 3]");
-    assert_eq!(tensor(&[4]).to_string(), "Tensor[f32, 4]");
-}
-
-#[test]
-fn test_tensor_literals_with_an_annotation() {
-    ok("let v: Tensor[f32, 3] be [1.0, 2.0, 3.0]\n");
-    ok(A23);
-    ok("let c: Tensor[f32, 2, 2, 2] be [[[1.0, 2.0], [3.0, 4.0]], [[5.0, 6.0], [7.0, 8.0]]]\n");
-    ok("var v: Tensor[f32, 1] be [0.5]\n");
-}
-
-#[test]
-fn test_tensor_literal_wrong_length() {
+fn test_show_tensor() {
     assert_eq!(
-        kinds("let v: Tensor[f32, 3] be [1.0, 2.0]\n"),
-        vec![SemanticErrorKind::TensorLiteralLength {
-            expected: 3,
-            found: 2
-        }]
-    );
-    // The inner dimension is checked for every row.
-    assert_eq!(
-        kinds("let m: Tensor[f32, 2, 2] be [[1.0, 2.0], [3.0]]\n"),
-        vec![SemanticErrorKind::TensorLiteralLength {
-            expected: 2,
-            found: 1
-        }]
+        run(&format!("{A23}show a\n")),
+        "[[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]\n"
     );
     assert_eq!(
-        kinds("let m: Tensor[f32, 2, 2] be [[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]]\n"),
-        vec![SemanticErrorKind::TensorLiteralLength {
-            expected: 2,
-            found: 3
-        }]
+        run("let v: Tensor[f32, 2] be [0.5, 1.0]\nshow v\n"),
+        "[0.5, 1.0]\n"
     );
 }
 
 #[test]
-fn test_tensor_literal_elements_must_be_f32() {
+fn test_tensor_elementwise_arithmetic() {
     assert_eq!(
-        kinds("let v: Tensor[f32, 2] be [1, 2.0]\n"),
-        vec![mismatch(Type::F32, Type::I32)]
+        run(&format!("{A23}show a + a\n")),
+        "[[2.0, 4.0, 6.0], [8.0, 10.0, 12.0]]\n"
     );
     assert_eq!(
-        kinds("let m: Tensor[f32, 2, 1] be [[1.0], 2.0]\n"),
-        vec![mismatch(tensor(&[1]), Type::F32)]
-    );
-}
-
-#[test]
-fn test_tensor_row_can_be_a_variable() {
-    ok("let r: Tensor[f32, 2] be [1.0, 2.0]\nlet m: Tensor[f32, 2, 2] be [r, [3.0, 4.0]]\n");
-}
-
-#[test]
-fn test_tensor_without_an_annotation_is_an_array() {
-    // Only an annotation turns a literal into a tensor.
-    assert_eq!(
-        kinds("let x: Tensor[f32, 2] be [1.0, 2.0]\nlet y: Array[f32, 2] be x\n"),
-        vec![mismatch(array(Type::F32, 2), tensor(&[2]))]
+        run(&format!("{A23}show a - a\n")),
+        "[[0.0, 0.0, 0.0], [0.0, 0.0, 0.0]]\n"
     );
     assert_eq!(
-        kinds("let x be [1.0, 2.0]\nlet y: Tensor[f32, 2] be x\n"),
-        vec![mismatch(tensor(&[2]), array(Type::F32, 2))]
+        run(&format!("{A23}show a * a\n")),
+        "[[1.0, 4.0, 9.0], [16.0, 25.0, 36.0]]\n"
+    );
+    assert_eq!(
+        run(&format!("{A23}show a / a\n")),
+        "[[1.0, 1.0, 1.0], [1.0, 1.0, 1.0]]\n"
+    );
+    assert_eq!(
+        run(&format!("{A23}show -a\n")),
+        "[[-1.0, -2.0, -3.0], [-4.0, -5.0, -6.0]]\n"
     );
 }
 
 #[test]
-fn test_tensor_type_arguments() {
-    for source in [
-        "let x: Tensor[f32] be [1.0]\n",
-        "let x: Tensor[i32, 2] be [1]\n",
-        "let x: Tensor[2, 3] be [1.0]\n",
-        "let x: Tensor[f32, f32] be [1.0]\n",
-    ] {
-        assert!(
-            matches!(
-                kinds(source)[..],
-                [SemanticErrorKind::InvalidTypeArguments { .. }]
-            ),
-            "source: {source:?}"
-        );
-    }
-}
-
-#[test]
-fn test_tensor_dimension_must_be_positive() {
+fn test_tensor_scalar_arithmetic() {
     assert_eq!(
-        kinds("let x: Tensor[f32, 0] be [1.0]\n"),
-        vec![SemanticErrorKind::InvalidTensorDimension]
+        run(&format!("{A23}show a * 2.0\n")),
+        "[[2.0, 4.0, 6.0], [8.0, 10.0, 12.0]]\n"
     );
     assert_eq!(
-        kinds("let x: Tensor[f32, 2, 2147483648] be [1.0]\n"),
-        vec![SemanticErrorKind::InvalidTensorDimension]
+        run(&format!("{A23}show 10.0 - a\n")),
+        "[[9.0, 8.0, 7.0], [6.0, 5.0, 4.0]]\n"
+    );
+    assert_eq!(
+        run(&format!("{A23}show a / 2.0\n")),
+        "[[0.5, 1.0, 1.5], [2.0, 2.5, 3.0]]\n"
+    );
+    // The scalar is the left operand: the order matters.
+    assert_eq!(
+        run("let v: Tensor[f32, 2] be [2.0, 4.0]\nshow 1.0 / v\n"),
+        "[0.5, 0.25]\n"
     );
 }
 
 #[test]
-fn test_tensor_elementwise_operators() {
-    for op in ["+", "-", "*", "/"] {
-        ok(&format!("{A23}let c be a {op} a\n"));
-        ok(&format!("{A23}let c be a {op} 2.0\n"));
-        ok(&format!("{A23}let c be 2.0 {op} a\n"));
-    }
-
-    ok(&format!("{A23}let c: Tensor[f32, 2, 3] be a + a * 2.0\n"));
-    ok(&format!("{A23}let c: Tensor[f32, 2, 3] be -a\n"));
-}
-
-#[test]
-fn test_tensor_elementwise_shape_mismatch() {
+fn test_tensor_division_by_zero_follows_ieee() {
     assert_eq!(
-        kinds(&format!("{A23}{B32}let c be a + b\n")),
-        vec![SemanticErrorKind::TensorShapeMismatch {
-            operator: "+",
-            left: tensor(&[2, 3]),
-            right: tensor(&[3, 2]),
-        }]
+        run("let v: Tensor[f32, 2] be [1.0, -1.0]\nshow v / 0.0\n"),
+        "[inf, -inf]\n"
     );
 }
 
 #[test]
-fn test_tensor_operator_errors() {
-    // No implicit conversion from i32, and no remainder for tensors.
+fn test_matrix_multiply() {
     assert_eq!(
-        kinds(&format!("{A23}let c be a * 2\n")),
-        vec![mismatched("*", tensor(&[2, 3]), Type::I32)]
+        run(&format!("{A23}{B32}show a @ b\n")),
+        "[[7.0, 8.0], [16.0, 17.0]]\n"
     );
     assert_eq!(
-        kinds(&format!("{A23}let c be a % 2.0\n")),
-        vec![mismatched("%", tensor(&[2, 3]), Type::F32)]
-    );
-    assert_eq!(
-        kinds(&format!("{A23}let c be a % a\n")),
-        vec![invalid("%", tensor(&[2, 3]))]
+        run(&format!("{A23}{B32}show b @ a\n")),
+        "[[1.0, 2.0, 3.0], [4.0, 5.0, 6.0], [10.0, 14.0, 18.0]]\n"
     );
 }
 
 #[test]
-fn test_tensor_equality_but_not_order() {
-    ok(&format!("{A23}let same be a is equal to a\n"));
-    ok(&format!("{A23}let diff be a is not equal to a\n"));
-    assert_eq!(
-        kinds(&format!("{A23}let c be a is less than a\n")),
-        vec![invalid("is less than", tensor(&[2, 3]))]
+fn test_matrix_multiply_identity() {
+    let source = format!(
+        "{A23}let i: Tensor[f32, 3, 3] be [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]\nshow a @ i is equal to a\n"
     );
+
+    assert_eq!(run(&source), "true\n");
+}
+
+#[test]
+fn test_matrix_multiply_chain_is_left_associative() {
+    let source = format!("{A23}{B32}show a @ b @ a\n");
+
+    assert_eq!(run(&source), "[[39.0, 54.0, 69.0], [84.0, 117.0, 150.0]]\n");
+}
+
+#[test]
+fn test_matrix_multiply_single_column_and_row() {
+    let source = "\
+let x: Tensor[f32, 1, 3] be [[1.0, 2.0, 3.0]]
+let y: Tensor[f32, 3, 1] be [[4.0], [5.0], [6.0]]
+show x @ y
+show y @ x
+";
+
     assert_eq!(
-        kinds(&format!("{A23}{B32}let c be a is equal to b\n")),
-        vec![mismatched("is equal to", tensor(&[2, 3]), tensor(&[3, 2]))]
+        run(source),
+        "[[32.0]]\n[[4.0, 8.0, 12.0], [5.0, 10.0, 15.0], [6.0, 12.0, 18.0]]\n"
     );
 }
 
 #[test]
-fn test_matrix_multiply_shapes() {
-    ok(&format!(
-        "{A23}{B32}let c: Tensor[f32, 2, 2] be a @ b\nlet d: Tensor[f32, 3, 3] be b @ a\n"
-    ));
-    // The result shape is checked by the annotation.
+fn test_tensor_indexing_and_length() {
+    assert_eq!(run(&format!("{A23}show a[1]\n")), "[4.0, 5.0, 6.0]\n");
+    assert_eq!(run(&format!("{A23}show a[1][2]\n")), "6.0\n");
     assert_eq!(
-        kinds(&format!("{A23}{B32}let c: Tensor[f32, 3, 3] be a @ b\n")),
-        vec![mismatch(tensor(&[3, 3]), tensor(&[2, 2]))]
-    );
-    // A chain: (2,3) @ (3,2) @ (2,3) is (2,3).
-    ok(&format!(
-        "{A23}{B32}let c: Tensor[f32, 2, 3] be a @ b @ a\n"
-    ));
-}
-
-#[test]
-fn test_matrix_multiply_inner_dimensions_must_agree() {
-    assert_eq!(
-        kinds(&format!("{A23}let c be a @ a\n")),
-        vec![SemanticErrorKind::MatrixMultiplyShape {
-            left: tensor(&[2, 3]),
-            right: tensor(&[2, 3]),
-        }]
+        run(&format!("{A23}show length(a)\nshow length(a[0])\n")),
+        "2\n3\n"
     );
 }
 
 #[test]
-fn test_matrix_multiply_needs_two_dimensions() {
-    assert_eq!(
-        kinds("let v: Tensor[f32, 3] be [1.0, 2.0, 3.0]\nlet c be v @ v\n"),
-        vec![SemanticErrorKind::MatrixMultiplyShape {
-            left: tensor(&[3]),
-            right: tensor(&[3]),
-        }]
-    );
-    assert_eq!(
-        kinds(&format!("{A23}let c be a @ 2.0\n")),
-        vec![mismatched("@", tensor(&[2, 3]), Type::F32)]
-    );
-}
+fn test_tensor_index_out_of_bounds_at_runtime() {
+    let source = format!("{A23}let i be 5 - 2\nshow a[i]\n");
 
-#[test]
-fn test_matrix_multiply_error_message() {
-    let errors = run_types(&format!("{A23}let c be a @ a\n")).unwrap_err();
-
-    assert_eq!(
-        errors[0].kind.to_string(),
-        "cannot multiply Tensor[f32, 2, 3] by Tensor[f32, 2, 3]: the inner dimensions 3 and 2 differ"
-    );
-}
-
-#[test]
-fn test_tensor_indexing() {
-    ok(&format!(
-        "{A23}let row: Tensor[f32, 3] be a[1]\nlet x: f32 be a[1][2]\n"
-    ));
-    assert_eq!(
-        kinds(&format!("{A23}let x: i32 be a[0][0]\n")),
-        vec![mismatch(Type::I32, Type::F32)]
-    );
-    assert_eq!(
-        kinds(&format!("{A23}let x be a[0][0][0]\n")),
-        vec![SemanticErrorKind::NotIndexable { found: Type::F32 }]
-    );
-}
-
-#[test]
-fn test_tensor_constant_index_out_of_bounds() {
-    assert_eq!(
-        kinds(&format!("{A23}let r be a[2]\n")),
-        vec![SemanticErrorKind::ConstantIndexOutOfBounds {
-            index: 2,
-            length: 2
-        }]
-    );
-    assert_eq!(
-        kinds(&format!("{A23}let x be a[0][3]\n")),
-        vec![SemanticErrorKind::ConstantIndexOutOfBounds {
-            index: 3,
-            length: 3
-        }]
-    );
-}
-
-#[test]
-fn test_tensor_element_assignment() {
-    ok("var a: Tensor[f32, 2, 2] be [[1.0, 2.0], [3.0, 4.0]]\nset a[0][1] to 9.0\n");
-    // A whole row can be replaced by a literal or a tensor of the row shape.
-    ok("var a: Tensor[f32, 2, 2] be [[1.0, 2.0], [3.0, 4.0]]\nset a[0] to [5.0, 6.0]\n");
-    ok("var a: Tensor[f32, 2, 2] be [[1.0, 2.0], [3.0, 4.0]]\nset a to [[0.0, 0.0], [0.0, 0.0]]\n");
-    assert_eq!(
-        kinds("var a: Tensor[f32, 2, 2] be [[1.0, 2.0], [3.0, 4.0]]\nset a[0][1] to 9\n"),
-        vec![mismatch(Type::F32, Type::I32)]
-    );
-    assert_eq!(
-        kinds("var a: Tensor[f32, 2, 2] be [[1.0, 2.0], [3.0, 4.0]]\nset a[0] to [5.0]\n"),
-        vec![SemanticErrorKind::TensorLiteralLength {
-            expected: 2,
-            found: 1
-        }]
-    );
-}
-
-#[test]
-fn test_tensor_length_and_iteration() {
-    ok(&format!(
-        "{A23}let n: i32 be length(a)\nlet m: i32 be length(a[0])\n"
-    ));
-    ok(&format!(
-        "{A23}repeat for each row in a:\n    let r: Tensor[f32, 3] be row\n    repeat for each x in row:\n        let y: f32 be x\n"
-    ));
-}
-
-#[test]
-fn test_tensor_functions() {
-    ok("define function scale(t: Tensor[f32, 2, 2]) returns Tensor[f32, 2, 2]:\n    return t * 0.5\n\nlet r: Tensor[f32, 2, 2] be scale([[1.0, 2.0], [3.0, 4.0]])\n");
-    ok("define function id() returns Tensor[f32, 2]:\n    return [1.0, 2.0]\n");
-    assert_eq!(
-        kinds("define function f(t: Tensor[f32, 2]) returns f32:\n    return t[0]\n\nlet x be f([1.0, 2.0, 3.0])\n"),
-        vec![SemanticErrorKind::TensorLiteralLength {
-            expected: 2,
-            found: 3
-        }]
-    );
     assert!(matches!(
-        kinds("define function f(t: Tensor[f32, 2]) returns f32:\n    return t[0]\n\nlet x be f(1.0)\n")[..],
-        [SemanticErrorKind::ArgumentTypeMismatch { .. }]
+        error_kind(&source),
+        RuntimeErrorKind::IndexOutOfBounds {
+            index: 3,
+            length: 2
+        }
     ));
 }
 
 #[test]
-fn test_tensor_errors_do_not_cascade() {
-    // The unknown name is a name error; here only the type error counts.
+fn test_tensor_has_value_semantics() {
+    let source = "\
+var a: Tensor[f32, 2, 2] be [[1.0, 2.0], [3.0, 4.0]]
+var b: Tensor[f32, 2, 2] be a
+set b[0][0] to 9.0
+set a[1] to [0.0, 0.0]
+show a
+show b
+";
+
     assert_eq!(
-        kinds("let a: Tensor[f32, 2] be [1, 2]\nlet b be a + a\n").len(),
-        2
+        run(source),
+        "[[1.0, 2.0], [0.0, 0.0]]\n[[9.0, 2.0], [3.0, 4.0]]\n"
     );
+}
+
+#[test]
+fn test_tensor_passed_to_a_function_is_copied() {
+    let source = "\
+define function zero_first(t: Tensor[f32, 2]) returns Tensor[f32, 2]:
+    var copy be t
+    set copy[0] to 0.0
+    return copy
+
+let v: Tensor[f32, 2] be [1.0, 2.0]
+show zero_first(v)
+show v
+";
+
+    assert_eq!(run(source), "[0.0, 2.0]\n[1.0, 2.0]\n");
+}
+
+#[test]
+fn test_tensor_equality() {
     assert_eq!(
-        kinds("let a: Tensor[f32, 0] be [1.0]\nlet b be a + a\n"),
-        vec![SemanticErrorKind::InvalidTensorDimension]
+        run(&format!(
+            "{A23}show a is equal to a\nshow a is not equal to a * 2.0\n"
+        )),
+        "true\ntrue\n"
     );
+}
+
+#[test]
+fn test_tensor_iteration_gives_rows_then_numbers() {
+    let source = format!(
+        "{A23}var total be 0.0\nrepeat for each row in a:\n    repeat for each x in row:\n        set total to total + x\nshow total\n"
+    );
+
+    assert_eq!(run(&source), "21.0\n");
+}
+
+#[test]
+fn test_program_linear_layer() {
+    // y = x @ w + b for a batch of two inputs.
+    let source = "\
+let x: Tensor[f32, 2, 3] be [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]
+let w: Tensor[f32, 3, 2] be [[0.5, -1.0], [0.0, 1.0], [1.0, 0.5]]
+let bias: Tensor[f32, 2, 2] be [[0.1, 0.1], [0.1, 0.1]]
+
+define function layer(input: Tensor[f32, 2, 3], weights: Tensor[f32, 3, 2], offset: Tensor[f32, 2, 2]) returns Tensor[f32, 2, 2]:
+    return input @ weights + offset
+
+show layer(x, w, bias)
+";
+
+    assert_eq!(run(source), "[[3.6, 2.6], [8.1, 4.1]]\n");
 }
 
 // ----------------------------------------------------------
@@ -1257,154 +1173,143 @@ fn test_tensor_errors_do_not_cascade() {
 // ----------------------------------------------------------
 
 #[test]
-fn test_zeros_and_ones_give_a_tensor_of_the_written_shape() {
-    ok("let z: Tensor[f32, 2, 3] be zeros(2, 3)\n");
-    ok("let o: Tensor[f32, 4] be ones(4)\n");
-    ok("let c: Tensor[f32, 2, 2, 2] be ones(2, 2, 2)\n");
-    // The shape is known without an annotation.
-    ok("let z be zeros(2, 3)\nlet t: Tensor[f32, 3, 2] be transpose(z)\n");
+fn test_zeros_and_ones() {
     assert_eq!(
-        kinds("let z: Tensor[f32, 3, 2] be zeros(2, 3)\n"),
-        vec![mismatch(tensor(&[3, 2]), tensor(&[2, 3]))]
+        run("show zeros(2, 3)\n"),
+        "[[0.0, 0.0, 0.0], [0.0, 0.0, 0.0]]\n"
+    );
+    assert_eq!(run("show ones(2)\n"), "[1.0, 1.0]\n");
+    assert_eq!(
+        run("show ones(2, 1, 2)\n"),
+        "[[[1.0, 1.0]], [[1.0, 1.0]]]\n"
+    );
+    assert_eq!(
+        run("show length(zeros(5, 2))\nshow length(zeros(5, 2)[0])\n"),
+        "5\n2\n"
     );
 }
 
 #[test]
-fn test_zeros_and_ones_need_literal_positive_dimensions() {
-    for source in [
-        "let z be zeros()\n",
-        "let n be 2\nlet z be zeros(n, 2)\n",
-        "let z be ones(1.5)\n",
-        "let z be ones(2 + 1)\n",
-    ] {
-        assert!(
-            matches!(
-                kinds(source)[..],
-                [SemanticErrorKind::InvalidTensorShapeArguments { .. }]
-            ),
-            "source: {source:?}"
-        );
-    }
+fn test_zeros_is_a_fresh_value_each_time() {
+    let source = "\
+var a: Tensor[f32, 2] be zeros(2)
+var b: Tensor[f32, 2] be zeros(2)
+set a[0] to 5.0
+show a
+show b
+";
 
-    assert_eq!(
-        kinds("let z be zeros(0, 2)\n"),
-        vec![SemanticErrorKind::InvalidTensorDimension]
-    );
-    assert_eq!(
-        kinds("let z be zeros(-1)\n"),
-        vec![SemanticErrorKind::InvalidTensorDimension]
-    );
+    assert_eq!(run(source), "[5.0, 0.0]\n[0.0, 0.0]\n");
 }
 
 #[test]
-fn test_zeros_has_a_size_limit() {
-    ok("let z be zeros(1024, 1024)\n");
-    assert!(matches!(
-        kinds("let z be zeros(1025, 1024)\n")[..],
-        [SemanticErrorKind::TensorTooLarge { .. }]
-    ));
-    // The product cannot overflow.
-    assert!(matches!(
-        kinds("let z be ones(2147483647, 2147483647, 2147483647)\n")[..],
-        [SemanticErrorKind::TensorTooLarge { .. }]
-    ));
+fn test_zeros_up_to_the_size_limit_runs() {
+    assert_eq!(run("show sum(ones(1024, 1024))\n"), "1048576.0\n");
 }
 
 #[test]
-fn test_transpose_swaps_the_dimensions() {
-    ok(&format!("{A23}let t: Tensor[f32, 3, 2] be transpose(a)\n"));
-    ok(&format!(
-        "{A23}let r: Tensor[f32, 2, 2] be a @ transpose(a)\n"
-    ));
+fn test_transpose() {
     assert_eq!(
-        kinds("let t be transpose(ones(3))\n"),
-        vec![SemanticErrorKind::ExpectedTensor {
-            found: tensor(&[3]),
-            needs: "a 2-dimensional tensor"
-        }]
+        run(&format!("{A23}show transpose(a)\n")),
+        "[[1.0, 4.0], [2.0, 5.0], [3.0, 6.0]]\n"
     );
     assert_eq!(
-        kinds("let t be transpose(1.0)\n"),
-        vec![SemanticErrorKind::ExpectedTensor {
-            found: Type::F32,
-            needs: "a 2-dimensional tensor"
-        }]
+        run("show transpose(ones(1, 3))\n"),
+        "[[1.0], [1.0], [1.0]]\n"
+    );
+    // Transposing twice gives the original back.
+    assert_eq!(
+        run(&format!(
+            "{A23}show transpose(transpose(a)) is equal to a\n"
+        )),
+        "true\n"
     );
 }
 
 #[test]
-fn test_sum_gives_an_f32() {
-    ok(&format!("{A23}let s: f32 be sum(a)\n"));
-    ok("let s: f32 be sum(ones(2, 2, 2))\n");
+fn test_transpose_in_a_matrix_product() {
+    // a @ a^T for a 2x3 matrix is 2x2: [[14, 32], [32, 77]].
     assert_eq!(
-        kinds("let s be sum(1.0)\n"),
-        vec![SemanticErrorKind::ExpectedTensor {
-            found: Type::F32,
-            needs: "a tensor"
-        }]
-    );
-    assert_eq!(
-        kinds("let xs: Array[f32, 2] be [1.0, 2.0]\nlet s be sum(xs)\n"),
-        vec![SemanticErrorKind::ExpectedTensor {
-            found: array(Type::F32, 2),
-            needs: "a tensor"
-        }]
+        run(&format!("{A23}show a @ transpose(a)\n")),
+        "[[14.0, 32.0], [32.0, 77.0]]\n"
     );
 }
 
 #[test]
-fn test_relu_and_exp_keep_the_type() {
-    for function in ["relu", "exp"] {
-        ok(&format!("let x: f32 be {function}(1.5)\n"));
-        ok(&format!("{A23}let t: Tensor[f32, 2, 3] be {function}(a)\n"));
-        assert_eq!(
-            kinds(&format!("let x be {function}(1)\n")),
-            vec![SemanticErrorKind::ExpectedTensor {
-                found: Type::I32,
-                needs: "an f32 or a tensor"
-            }],
-            "function: {function}"
-        );
-    }
-}
-
-#[test]
-fn test_builtins_can_be_combined() {
-    ok(&format!(
-        "{A23}{B32}let y: Tensor[f32, 2, 2] be relu(a @ b + ones(2, 2))\nlet total: f32 be sum(exp(y)) / 2.0\n"
-    ));
-}
-
-#[test]
-fn test_builtin_errors_do_not_cascade() {
-    // The bad argument is one error; the result still has a usable type.
+fn test_sum() {
+    assert_eq!(run(&format!("{A23}show sum(a)\n")), "21.0\n");
+    assert_eq!(run("show sum(ones(2, 3, 4))\n"), "24.0\n");
+    assert_eq!(run("show sum(zeros(3))\n"), "0.0\n");
     assert_eq!(
-        kinds("let t: Tensor[f32, 2, 2] be transpose(1.0)\nlet s: f32 be sum(t)\n").len(),
-        1
+        run("let v: Tensor[f32, 3] be [0.5, -1.5, 2.0]\nshow sum(v)\n"),
+        "1.0\n"
     );
-    assert_eq!(kinds("let s: f32 be sum(1)\n").len(), 1);
 }
 
 #[test]
-fn test_a_program_may_hide_a_builtin() {
-    ok("define function sum(a: i32, b: i32) returns i32:\n    return a + b\nlet x: i32 be sum(1, 2)\n");
-    ok("let relu be 5\nlet y: i32 be relu\n");
+fn test_relu() {
+    assert_eq!(
+        run("show relu(-2.5)\nshow relu(3.0)\nshow relu(0.0)\n"),
+        "0.0\n3.0\n0.0\n"
+    );
+    assert_eq!(
+        run("let v: Tensor[f32, 2, 2] be [[-1.0, 2.0], [0.5, -0.5]]\nshow relu(v)\n"),
+        "[[0.0, 2.0], [0.5, 0.0]]\n"
+    );
 }
 
 #[test]
-fn test_new_builtins_check_their_argument_count_in_name_resolution() {
-    let errors = melilang::semantic::analyze(
-        &melilang::parser::parse("let s be sum(ones(2), ones(2))\n").unwrap(),
-    )
-    .unwrap_err();
+fn test_relu_keeps_nan() {
+    assert_eq!(run("let nan be 0.0 / 0.0\nshow relu(nan)\n"), "NaN\n");
+}
 
-    assert_eq!(errors.len(), 1);
-    assert!(matches!(
-        errors[0].kind,
-        SemanticErrorKind::WrongArgumentCount {
-            expected: 1,
-            found: 2,
-            ..
-        }
-    ));
+#[test]
+fn test_exp() {
+    assert_eq!(run("show exp(0.0)\n"), "1.0\n");
+    assert_eq!(run("show exp(zeros(2))\n"), "[1.0, 1.0]\n");
+    assert_eq!(run("show exp(1000.0)\n"), "inf\n");
+    assert_eq!(run("show exp(-1000.0)\n"), "0.0\n");
+}
+
+#[test]
+fn test_builtins_are_not_changed_by_hiding_in_another_scope() {
+    let source = "\
+define function sum(a: i32, b: i32) returns i32:
+    return a + b
+
+show sum(1, 2)
+show relu(-1.0)
+";
+
+    assert_eq!(run(source), "3\n0.0\n");
+}
+
+#[test]
+fn test_program_softmax() {
+    let source = "\
+define function softmax(scores: Tensor[f32, 1, 3]) returns Tensor[f32, 1, 3]:
+    let e be exp(scores)
+    return e / sum(e)
+
+let p: Tensor[f32, 1, 3] be softmax([[0.0, 0.0, 0.0]])
+show sum(p) is greater than 0.999
+show p[0][0] is equal to p[0][1]
+";
+
+    assert_eq!(run(source), "true\ntrue\n");
+}
+
+#[test]
+fn test_program_two_layer_network() {
+    let source = "\
+let x: Tensor[f32, 1, 3] be [[1.0, 2.0, 3.0]]
+let w1: Tensor[f32, 3, 2] be [[0.5, -1.0], [0.25, 1.0], [-0.5, 0.5]]
+let w2: Tensor[f32, 2, 1] be [[2.0], [1.0]]
+
+let hidden be relu(x @ w1 + zeros(1, 2))
+show hidden
+show hidden @ w2
+";
+
+    assert_eq!(run(source), "[[0.0, 2.5]]\n[[2.5]]\n");
 }
