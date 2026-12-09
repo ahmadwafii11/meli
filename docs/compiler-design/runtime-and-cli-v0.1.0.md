@@ -114,7 +114,7 @@ Operan dan argumen fungsi dievaluasi dari kiri ke kanan. Nilai sebuah deklarasi 
 ### 5.7. Keterbatasan yang diketahui
 
 - **Konstanta atau fungsi dipakai sebelum didefinisikan saat berjalan.** Fungsi dapat dipanggil sebelum definisinya, tetapi konstanta `define` baru ada setelah barisnya berjalan. Memanggil fungsi yang memakai konstanta sebelum baris `define` konstanta itu dieksekusi menghasilkan `UninitializedName`. Name resolution tidak mendeteksinya karena memeriksa teks, bukan urutan eksekusi.
-- Belum ada operasi folder, penghapusan file, atau pembacaan per baris. Fungsi bawaan: `length`, `text`, `ask`, `to_i32`, `to_f32`, `read_file`, `write_file`, `append_file`, `file_exists`, `zeros`, `ones`, `transpose`, `sum`, `relu`, `exp`.
+- Belum ada operasi folder atau penghapusan file. Fungsi bawaan: `length`, `text`, `ask`, `to_i32`, `to_f32`, `read_file`, `write_file`, `append_file`, `file_exists`, `append`, `split`, `join`, `lines`, `read_lines`, `write_lines`, `zeros`, `ones`, `transpose`, `sum`, `relu`, `exp`.
 
 ### 5.8. Array
 
@@ -123,6 +123,14 @@ Operan dan argumen fungsi dievaluasi dari kiri ke kanan. Nilai sebuah deklarasi 
 - **Iterasi.** `repeat for each x in xs` memegang array saat loop mulai, sehingga mengubah `xs` di dalam badan loop tidak memengaruhi iterasi (snapshot). Loop atas range tetap lazy dan tidak pernah membentuk daftar, sehingga `0..2000000000` tidak menghabiskan memori.
 - **Kesamaan.** `==` dan `!=` membandingkan elemen demi elemen.
 - **`length(xs)`** menghasilkan `i32`.
+
+### 5.8c. List
+
+- Representasi runtime sama dengan array (`Value::Array`, `Rc` copy-on-write); perbedaannya hanya di type checker. Semantik nilai, batas indeks, iterasi snapshot, kesamaan, dan format `show` sama dengan 5.8.
+- **`append(xs, v)`** mengubah list di tempat lewat `Scope::update` tanpa menyalin bila tidak ada salinan lain (`Rc::make_mut`), sehingga loop `append` linear. Panjang maksimum 10.000.000 elemen (`MAX_LIST_ELEMENTS`); lebih dari itu adalah `ListTooLong`.
+- **`split(s, sep)`** memecah di setiap kemunculan `sep` (`split("", ",")` memberi `[""]`); `sep` kosong adalah `EmptySeparator`. **`lines(s)`** memakai `str::lines`: memecah di `\n`, membuang `\r` sebelum `\n`, tidak menambah elemen kosong setelah baris baru terakhir, dan teks kosong memberi list kosong. Hasil melebihi batas elemen adalah `ListTooLong`.
+- **`join(list, sep)`** menggabung; hasil dibatasi 16 MB (`StringTooLong`).
+- **`read_lines(path)`** sama dengan `lines(read_file(path))` (batas 16 MB). **`write_lines(path, list)`** menulis tiap elemen diikuti `\n`, menimpa file; list kosong menghasilkan file kosong.
 
 ### 5.8a. String
 
@@ -148,7 +156,7 @@ Operan dan argumen fungsi dievaluasi dari kiri ke kanan. Nilai sebuah deklarasi 
 
 ## 6. Error runtime
 
-`RuntimeError { kind, span }`, dengan `RuntimeErrorKind`: `IntegerOverflow`, `DivisionByZero`, `IndexOutOfBounds`, `StringTooLong`, `EndOfInput`, `InputFailed`, `InvalidNumber`, `FileError`, `StackOverflow`, `UninitializedName`, `OutputFailed`, `Internal`.
+`RuntimeError { kind, span }`, dengan `RuntimeErrorKind`: `IntegerOverflow`, `DivisionByZero`, `IndexOutOfBounds`, `StringTooLong`, `ListTooLong`, `EmptySeparator`, `EndOfInput`, `InputFailed`, `InvalidNumber`, `FileError`, `StackOverflow`, `UninitializedName`, `OutputFailed`, `Internal`.
 
 Span menunjuk ke ekspresi yang gagal (seluruh ekspresi biner untuk aritmetika, panggilan fungsi untuk `StackOverflow`).
 

@@ -44,6 +44,12 @@ pub fn run_program(program: &Program, input: &mut dyn BufRead, output: &mut dyn 
         ("write_file", BuiltinFunction::WriteFile),
         ("append_file", BuiltinFunction::AppendFile),
         ("file_exists", BuiltinFunction::FileExists),
+        ("append", BuiltinFunction::Append),
+        ("split", BuiltinFunction::Split),
+        ("join", BuiltinFunction::Join),
+        ("lines", BuiltinFunction::Lines),
+        ("read_lines", BuiltinFunction::ReadLines),
+        ("write_lines", BuiltinFunction::WriteLines),
     ] {
         prelude.declare(name, Binding::Builtin(builtin));
     }
@@ -419,6 +425,16 @@ impl<'o> Interpreter<'o> {
                 return self.eval_text(node, scope);
             }
             Some(Binding::Builtin(
+                builtin @ (BuiltinFunction::Append
+                | BuiltinFunction::Split
+                | BuiltinFunction::Join
+                | BuiltinFunction::Lines
+                | BuiltinFunction::ReadLines
+                | BuiltinFunction::WriteLines),
+            )) => {
+                return self.eval_list_builtin(builtin, node, scope);
+            }
+            Some(Binding::Builtin(
                 builtin @ (BuiltinFunction::Ask
                 | BuiltinFunction::ToI32
                 | BuiltinFunction::ToF32
@@ -532,6 +548,107 @@ impl<'o> Interpreter<'o> {
         }
     }
 
+    // `append`, `split`, `join`, `lines`, `read_lines` and `write_lines`.
+    fn eval_list_builtin<'a>(
+        &mut self,
+        builtin: BuiltinFunction,
+        node: &'a FunctionCall,
+        scope: &Rc<Scope<'a>>,
+    ) -> Result<Value> {
+        let span = node.span;
+
+        if builtin == BuiltinFunction::Append {
+            let [Expression::Identifier(target), value] = &node.arguments[..] else {
+                return Err(internal("`append` needs a variable and a value", span));
+            };
+            let value = self.eval(value, scope)?;
+
+            return match scope.update(&target.name, |slot| append_element(slot, value)) {
+                Some(Ok(())) => Ok(Value::Unit),
+                Some(Err(())) => Err(error(
+                    RuntimeErrorKind::ListTooLong {
+                        limit: MAX_LIST_ELEMENTS,
+                    },
+                    span,
+                )),
+                None => Err(internal("`append` to an unknown variable", span)),
+            };
+        }
+
+        let mut arguments = Vec::with_capacity(node.arguments.len());
+
+        for argument in &node.arguments {
+            arguments.push(self.eval(argument, scope)?);
+        }
+
+        match (builtin, &arguments[..]) {
+            (BuiltinFunction::Split, [Value::String(text), Value::String(separator)]) => {
+                if separator.is_empty() {
+                    return Err(error(RuntimeErrorKind::EmptySeparator, span));
+                }
+
+                string_list(text.split(separator.as_str()), span)
+            }
+            (BuiltinFunction::Lines, [Value::String(text)]) => string_list(text.lines(), span),
+            (BuiltinFunction::ReadLines, [Value::String(path)]) => {
+                let text = read_text_file(path, span)?;
+
+                string_list(text.lines(), span)
+            }
+            (BuiltinFunction::Join, [Value::Array(items), Value::String(separator)]) => {
+                let mut joined = String::new();
+
+                for (position, item) in items.iter().enumerate() {
+                    let Value::String(part) = item else {
+                        return Err(internal("`join` needs a list of Strings", span));
+                    };
+
+                    if position > 0 {
+                        joined.push_str(separator);
+                    }
+
+                    joined.push_str(part);
+
+                    if joined.len() > MAX_STRING_BYTES {
+                        break;
+                    }
+                }
+
+                checked_text(joined, span)
+            }
+            (BuiltinFunction::WriteLines, [Value::String(path), Value::Array(items)]) => {
+                let mut text = String::new();
+
+                for item in items.iter() {
+                    let Value::String(line) = item else {
+                        return Err(internal("`write_lines` needs a list of Strings", span));
+                    };
+
+                    text.push_str(line);
+                    text.push('\n');
+
+                    if text.len() > MAX_STRING_BYTES {
+                        break;
+                    }
+                }
+
+                if text.len() > MAX_STRING_BYTES {
+                    return Err(error(
+                        RuntimeErrorKind::StringTooLong {
+                            limit: MAX_STRING_BYTES,
+                        },
+                        span,
+                    ));
+                }
+
+                std::fs::write(path, text).map_err(|problem| file_error(path, &problem, span))?;
+
+                Ok(Value::Unit)
+            }
+            _ => Err(internal("invalid arguments for a built-in function", span)),
+        }
+    }
+
     // `ask`, `to_i32`, `to_f32` and the file functions. 
     // Every argument is a String.
     fn eval_io_builtin<'a>(
@@ -606,29 +723,7 @@ impl<'o> Interpreter<'o> {
                 Ok(number) if number.is_finite() => Ok(Value::F32(number)),
                 _ => Err(invalid_number(text, "f32", span)),
             },
-            (BuiltinFunction::ReadFile, [path]) => {
-                let file =
-                    std::fs::File::open(path).map_err(|problem| file_error(path, &problem))?;
-                let mut bytes = Vec::new();
-
-                // One byte more than the limit shows that the file is too big.
-                file.take(MAX_STRING_BYTES as u64 + 1)
-                    .read_to_end(&mut bytes)
-                    .map_err(|problem| file_error(path, &problem))?;
-
-                if bytes.len() > MAX_STRING_BYTES {
-                    return Err(error(
-                        RuntimeErrorKind::StringTooLong {
-                            limit: MAX_STRING_BYTES,
-                        },
-                        span,
-                    ));
-                }
-
-                String::from_utf8(bytes)
-                    .map(Value::String)
-                    .map_err(|_| file_error(path, &"the file is not valid UTF-8 text"))
-            }
+            (BuiltinFunction::ReadFile, [path]) => read_text_file(path, span).map(Value::String),
             (BuiltinFunction::WriteFile, [path, text]) => {
                 std::fs::write(path, text).map_err(|problem| file_error(path, &problem))?;
 
@@ -687,6 +782,76 @@ impl<'o> Interpreter<'o> {
 }
 
 pub const MAX_STRING_BYTES: usize = 16 * 1024 * 1024; // The most bytes a String may have; this keeps a loop that doubles a string from using all the memory.
+
+pub const MAX_LIST_ELEMENTS: usize = 10_000_000; // The most elements one List may hold.
+
+// Adds `value` to the end of the list stored in `slot`. Err when the list is full.
+fn append_element(slot: &mut Value, value: Value) -> std::result::Result<(), ()> {
+    let Value::Array(items) = slot else {
+        return Err(());
+    };
+
+    if items.len() >= MAX_LIST_ELEMENTS {
+        return Err(());
+    }
+
+    Rc::make_mut(items).push(value);
+
+    Ok(())
+}
+
+// A list of Strings, one for each piece.
+fn string_list<'t>(pieces: impl Iterator<Item = &'t str>, span: Span) -> Result<Value> {
+    let mut items = Vec::new();
+
+    for piece in pieces {
+        if items.len() >= MAX_LIST_ELEMENTS {
+            return Err(error(
+                RuntimeErrorKind::ListTooLong {
+                    limit: MAX_LIST_ELEMENTS,
+                },
+                span,
+            ));
+        }
+
+        items.push(Value::String(piece.to_string()));
+    }
+
+    Ok(Value::Array(Rc::new(items)))
+}
+
+fn file_error(path: &str, problem: &dyn std::fmt::Display, span: Span) -> RuntimeError {
+    error(
+        RuntimeErrorKind::FileError {
+            path: path.to_string(),
+            message: problem.to_string(),
+        },
+        span,
+    )
+}
+
+// The whole file as text, at most `MAX_STRING_BYTES` long.
+fn read_text_file(path: &str, span: Span) -> Result<String> {
+    let file = std::fs::File::open(path).map_err(|problem| file_error(path, &problem, span))?;
+    let mut bytes = Vec::new();
+
+    // One byte more than the limit shows that the file is too big.
+    file.take(MAX_STRING_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|problem| file_error(path, &problem, span))?;
+
+    if bytes.len() > MAX_STRING_BYTES {
+        return Err(error(
+            RuntimeErrorKind::StringTooLong {
+                limit: MAX_STRING_BYTES,
+            },
+            span,
+        ));
+    }
+
+    String::from_utf8(bytes)
+        .map_err(|_| file_error(path, &"the file is not valid UTF-8 text", span))
+}
 
 fn invalid_number(text: &str, expected: &'static str, span: Span) -> RuntimeError {
     let shown: String = text.trim().chars().take(40).collect(); // A long text is cut so the message stays on one line.

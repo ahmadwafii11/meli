@@ -1,0 +1,42 @@
+# Lists: List[T] grows with append(); split(), join() and lines() work on text.
+
+var scores: List[i32] be []
+
+repeat for each i in 1..6:
+    append(scores, i * i)
+
+show scores
+show f"{length(scores)} scores, the last is {scores[length(scores) - 1]}"
+
+# Read numbers from text.
+let row be "3,4,5"
+var total be 0
+
+repeat for each cell in split(row, ","):
+    set total to total + to_i32(cell)
+
+show f"the sum of {row} is {total}"
+
+# Process text line by line (read_lines(path) does the same for a file).
+let report be "alice 90\nbob 72\ncarol 85\n"
+var names: List[String] be []
+
+repeat for each line in lines(report):
+    let fields be split(line, " ")
+
+    append(names, fields[0])
+
+show join(names, ", ")
+
+# A list of lists: build each row in a variable, then append it.
+var table: List[List[i32]] be []
+
+repeat for each r in 1..4:
+    var row_values: List[i32] be []
+
+    repeat for each c in 1..4:
+        append(row_values, r * c)
+
+    append(table, row_values)
+
+show table

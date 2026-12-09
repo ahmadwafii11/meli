@@ -115,7 +115,7 @@ found 1 error in main.mlg
 Perbandingan sintaks dengan Python, JavaScript, Rust, dan Go ada di bagian [MeliLang dibandingkan bahasa lain](#melilang-dibandingkan-bahasa-lain).
 
 Contoh lengkap ada di folder [`examples/`](examples): `hello`, `factorial`, `fizzbuzz`,
-`arrays` (bubble sort), `tensors` (satu lapisan linear), `ml_builtins` (forward pass dengan `relu`, `exp`, `sum`), `strings` (gabung string dan interpolasi), `input` (`ask` dan angka dari pengguna), `files` (baca dan tulis file), dan `training` (gradient descent).
+`arrays` (bubble sort), `tensors` (satu lapisan linear), `ml_builtins` (forward pass dengan `relu`, `exp`, `sum`), `strings` (gabung string dan interpolasi), `input` (`ask` dan angka dari pengguna), `files` (baca dan tulis file), `lists` (`List`, `append`, `split`), dan `training` (gradient descent).
 
 ## MeliLang dibandingkan bahasa lain
 
@@ -665,6 +665,73 @@ fmt.Printf("%s: %d\n", name, score+1)
 fmt.Println(utf8.RuneCountInString("héllo"))
 ```
 
+### List
+
+`List[T]` adalah daftar yang panjangnya berubah (tipe `Array[T, N]` panjangnya tetap). `[]` hanya
+sah bila tipenya sudah diketahui, misalnya dari anotasi. `append(xs, v)` menambah di akhir dan
+dipakai sebagai pernyataan: `xs` harus nama variabel `var`. `split`, `join`, `lines`, dan
+`read_lines` mengubah teks dari dan ke list. List berperilaku sebagai nilai: `let b be a`
+menyalin (copy-on-write). Satu list dibatasi 10 juta elemen.
+
+**MeliLang**
+```text
+var xs: List[i32] be []
+append(xs, 1)
+append(xs, 2)
+
+let words be split("a,b,c", ",")
+show xs                          # [1, 2]
+show join(words, "-")            # a-b-c
+show lines("one\ntwo\n")        # ["one", "two"]
+```
+
+**Python**
+```python
+xs = []
+xs.append(1)
+xs.append(2)
+
+words = "a,b,c".split(",")
+print(xs)
+print("-".join(words))
+print("one\ntwo\n".splitlines())
+```
+
+**JavaScript**
+```javascript
+const xs = [];
+xs.push(1);
+xs.push(2);
+
+const words = "a,b,c".split(",");
+console.log(xs);
+console.log(words.join("-"));
+console.log("one\ntwo\n".split("\n").filter(Boolean));
+```
+
+**Rust**
+```rust
+let mut xs: Vec<i32> = Vec::new();
+xs.push(1);
+xs.push(2);
+
+let words: Vec<&str> = "a,b,c".split(',').collect();
+println!("{:?}", xs);
+println!("{}", words.join("-"));
+println!("{:?}", "one\ntwo\n".lines().collect::<Vec<_>>());
+```
+
+**Go**
+```go
+xs := []int{}
+xs = append(xs, 1)
+xs = append(xs, 2)
+
+words := strings.Split("a,b,c", ",")
+fmt.Println(xs)
+fmt.Println(strings.Join(words, "-"))
+```
+
 ### Input dan file
 
 `ask(prompt)` mencetak prompt, lalu membaca satu baris dari keyboard sebagai `String`.
@@ -797,8 +864,9 @@ eksternal, dan bentuknya baru dicek saat berjalan.
 ### Yang belum terdapat di MeliLang
 
 - Literal string atau kurung kurawal di dalam `{...}` pada interpolasi (taruh dulu di variabel), dan perbandingan urutan string (`is less than`).
-- Membaca file per baris, membelah string (`split`), dan operasi folder atau hapus file. Itu menunggu array berukuran dinamis.
-- Array berukuran dinamis (`append`), array kosong, dan tipe `List`, `Option`, `Result`.
+- Operasi folder dan hapus file.
+- Tipe `Option` dan `Result`. Sementara itu, kegagalan seperti `to_i32("abc")` atau file yang hilang menghentikan program.
+- Operasi list lain: hapus elemen, urut, cari (`contains`), potong (`slice`). `append` hanya menerima nama variabel, bukan `xs[i]`.
 - Konversi tipe eksplisit antara `i32` dan `f32`.
 - Fungsi sebagai nilai, closure, struct, dan modul bawaan. Baris `use ml` hanya mencatat nama modul.
 
@@ -847,7 +915,9 @@ CI (GitHub Actions) menjalankan ketiganya, lalu menjalankan semua program di `ex
 | 12 | `break` dan `continue` | selesai |
 | 13 | string: `+`, `text()`, `length()`, interpolasi `f"..."` | selesai |
 | 14 | input (`ask`, `to_i32`, `to_f32`) dan file (`read_file`, `write_file`, `append_file`, `file_exists`) | selesai |
-| 15 | `List[T]`, `[]`, `append`, `split`, `join`, `lines`, `read_lines`, `write_lines` | tahap selanjutnya |
+| 15 | `List[T]`, `[]`, `append`, `split`, `join`, `lines`, `read_lines`, `write_lines` | selesai |
+| 16 | `Option[T]`, `Result[T]`, `some` / `none` / `ok` / `fail`, `unwrap`, `try_...`, `first` / `last`/ `pop` | tahap selanjutnya |
+
 ## Lisensi
 
 [Apache-2.0](LICENSE)

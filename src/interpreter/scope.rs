@@ -37,6 +37,12 @@ pub enum BuiltinFunction {
     WriteFile,
     AppendFile,
     FileExists,
+    Append,
+    Split,
+    Join,
+    Lines,
+    ReadLines, 
+    WriteLines,
 }
 
 // A run-time scope. 

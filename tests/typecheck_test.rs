@@ -113,7 +113,7 @@ fn test_other_generic_types_are_not_supported_yet() {
         [SemanticErrorKind::UnsupportedType { .. }]
     ));
     assert!(matches!(
-        kinds("let x: List[i32] be 1\n")[..],
+        kinds("let x: Set[i32] be 1\n")[..],
         [SemanticErrorKind::UnsupportedType { .. }]
     ));
 }

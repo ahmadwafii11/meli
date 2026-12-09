@@ -10,6 +10,9 @@ pub enum RuntimeErrorKind {
     StringTooLong { limit: usize }, // A String would grow past the limit.
     StackOverflow { limit: usize },
     EndOfInput, // `ask` when there is no more input
+    UnwrapFailed { message: String }, // `unwrap` of a `none` or a `fail`, or `error_of` of an `ok`.
+    ListTooLong { limit: usize }, // A List that would hold more elements than the limit.
+    EmptySeparator, // `split` with an empty separator.
     InputFailed { message: String },
     InvalidNumber { text: String, expected: &'static str }, 
     FileError { path: String, message: String }, // `read_file`, `write_file` or `append_file` failed
@@ -35,39 +38,19 @@ impl fmt::Display for RuntimeErrorKind {
         match self {
             RuntimeErrorKind::IntegerOverflow => write!(f, "integer overflow"),
             RuntimeErrorKind::DivisionByZero => write!(f, "division by zero"),
-            RuntimeErrorKind::IndexOutOfBounds { index, length } => write!(
-                f,
-                "index {index} is out of bounds for an array of length {length}"
-            ),
-            RuntimeErrorKind::StringTooLong { limit } => write!(
-                f,
-                "the string would be longer than {limit} bytes; is a loop making it grow forever?"
-            ),
-            RuntimeErrorKind::StackOverflow { limit } => write!(
-                f,
-                "too many nested function calls (the limit is {limit}); is a function calling itself forever?"
-            ),
-            RuntimeErrorKind::EndOfInput => {
-                write!(f, "`ask` found no more input to read")
-            },
-            RuntimeErrorKind::InputFailed { message } => {
-                write!(f, "could not read input: {message}")
-            },
-            RuntimeErrorKind::InvalidNumber { text, expected } => {
-                write!(f, "cannot read {text:?} as {expected}")
-            },
-            RuntimeErrorKind::FileError { path, message } => {
-                write!(f, "file `{path}`: {message}")
-            },
-            RuntimeErrorKind::UninitializedName { name } => {
-                write!(f, "`{name}` is used before the statement that defines it has run")
-            }
-            RuntimeErrorKind::OutputFailed { message } => {
-                write!(f, "could not write output: {message}")
-            }
-            RuntimeErrorKind::Internal { message } => {
-                write!(f, "internal error: {message}")
-            }
+            RuntimeErrorKind::IndexOutOfBounds { index, length } => write!(f, "index {index} is out of bounds for an array of length {length}"),
+            RuntimeErrorKind::StringTooLong { limit } => write!(f, "the string would be longer than {limit} bytes; is a loop making it grow forever?"),
+            RuntimeErrorKind::ListTooLong { limit } => write!(f, "a list would hold more than {limit} elements"),
+            RuntimeErrorKind::EmptySeparator => write!(f, "`split` needs a separator that is not empty"),
+            RuntimeErrorKind::UnwrapFailed { message } => write!(f, "`unwrap` failed: {message}"),
+            RuntimeErrorKind::EndOfInput => write!(f, "`ask` found no more input to read"),
+            RuntimeErrorKind::InputFailed { message } => write!(f, "could not read input: {message}"),
+            RuntimeErrorKind::InvalidNumber { text, expected } => write!(f, "cannot read {text:?} as {expected}"),
+            RuntimeErrorKind::FileError { path, message } => write!(f, "file `{path}`: {message}"),
+            RuntimeErrorKind::StackOverflow { limit } => write!(f, "too many nested function calls (the limit is {limit}); is a function calling itself forever?"),
+            RuntimeErrorKind::UninitializedName { name } => write!(f, "`{name}` is used before the statement that defines it has run"),
+            RuntimeErrorKind::OutputFailed { message } => write!(f, "could not write output: {message}"),
+            RuntimeErrorKind::Internal { message } => write!(f, "internal error: {message}")
         }
     }
 }

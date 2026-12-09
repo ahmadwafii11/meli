@@ -17,6 +17,14 @@ pub struct Symbol {
     pub span: Span, // Where the name was declared.
 }
 
+impl Symbol {
+    // The built-in functions are declared with an empty span; 
+    // no name written in a program has one.
+    pub fn is_builtin(&self) -> bool {
+        self.span.start == self.span.end
+    }
+}
+
 struct Scope<S> {
     symbols: HashMap<String, S>,
     function_boundary: bool, // True for the scope of a function body. Variables outside it are not visible.

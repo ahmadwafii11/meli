@@ -6,7 +6,7 @@ use crate::span::{Position, Span};
 
 // Functions that exist in every program. 
 // They live in a scope outside the program's own, so a program may define a name of its own that hides one.
-pub const BUILTIN_FUNCTIONS: [(&str, Arity); 15] = [
+pub const BUILTIN_FUNCTIONS: [(&str, Arity); 21] = [
     ("length", Arity::Exactly(1)),
     ("text", Arity::Exactly(1)),
     ("zeros", Arity::Any),
@@ -22,6 +22,12 @@ pub const BUILTIN_FUNCTIONS: [(&str, Arity); 15] = [
     ("write_file", Arity::Exactly(2)),
     ("append_file", Arity::Exactly(2)),
     ("file_exists", Arity::Exactly(1)),
+    ("append", Arity::Exactly(2)),
+    ("split", Arity::Exactly(2)),
+    ("join", Arity::Exactly(2)),
+    ("lines", Arity::Exactly(1)),
+    ("read_lines", Arity::Exactly(1)),
+    ("write_lines", Arity::Exactly(2)),
 ];
 
 #[derive(Clone, Copy)]
@@ -346,8 +352,40 @@ impl Resolver {
             self.visit_expression(&call.callee);
         }
 
-        for argument in &call.arguments {
-            self.visit_expression(argument);
+        // `append(xs, v)` changes `xs`, so `xs` must be the name of a `var`.
+        let appends = matches!(call.callee.as_ref(), Expression::Identifier(callee)
+            if callee.name == "append"
+                && call.arguments.len() == 2
+                && self.scopes.lookup("append").is_some_and(|found| found.symbol.is_builtin()));
+
+        for (index, argument) in call.arguments.iter().enumerate() {
+            if appends && index == 0 {
+                self.visit_append_target(argument);
+            } else {
+                self.visit_expression(argument);
+            }
+        }
+    }
+
+    fn visit_append_target(&mut self, target: &Expression) {
+        let Expression::Identifier(identifier) = target else {
+            self.visit_expression(target);
+            self.error(SemanticErrorKind::AppendTargetNotVariable, target.span());
+
+            return;
+        };
+
+        let Some(symbol) = self.resolve(identifier) else {
+            return;
+        };
+
+        if symbol.kind != (SymbolKind::Variable { mutable: true }) {
+            self.error(
+                SemanticErrorKind::AppendToImmutable {
+                    name: identifier.name.clone(),
+                },
+                identifier.span,
+            );
         }
     }
 }

@@ -40,6 +40,12 @@ pub fn check_types(program: &Program) -> Result<(), Vec<SemanticError>> {
         ("write_file", Builtin::WriteFile),
         ("append_file", Builtin::AppendFile),
         ("file_exists", Builtin::FileExists),
+        ("append", Builtin::Append),
+        ("split", Builtin::Split),
+        ("join", Builtin::Join),
+        ("lines", Builtin::Lines),
+        ("read_lines", Builtin::ReadLines),
+        ("write_lines", Builtin::WriteLines),
     ] {
         checker.declare(name, Entry::Builtin(builtin));
     }
@@ -79,6 +85,15 @@ enum Builtin {
     WriteFile,
     AppendFile,
     FileExists,
+
+    Append, // `append(xs, v)`: adds to the end of a `var` List.
+    Split, // `split(s, separator)`, `join(list, separator)`, `lines(s)`.
+    Join,
+    Lines,
+
+    // `read_lines(path)` and `write_lines(path, list)`.
+    ReadLines,
+    WriteLines,
 }
 
 // The most elements a tensor made by `zeros` or `ones` may have.
@@ -148,6 +163,9 @@ impl Checker {
             TypeExpression::Generic(generic) if generic.name == "Array" => {
                 self.resolve_array_type(generic)
             }
+            TypeExpression::Generic(generic) if generic.name == "List" => {
+                self.resolve_list_type(generic)
+            }
             TypeExpression::Generic(generic) if generic.name == "Tensor" => {
                 self.resolve_tensor_type(generic)
             }
@@ -187,6 +205,23 @@ impl Checker {
         }
 
         Type::Array(Box::new(element), *length)
+    }
+
+    // `List[T]`
+    fn resolve_list_type(&mut self, generic: &GenericType) -> Type {
+        let [TypeArgument::Type(element)] = &generic.arguments[..] else {
+            self.error(
+                SemanticErrorKind::InvalidTypeArguments {
+                    name: generic.name.clone(),
+                    expected: "one element type, as in `List[i32]`",
+                },
+                generic.span,
+            );
+
+            return Type::Error;
+        };
+
+        Type::List(Box::new(self.resolve_type(element)))
     }
 
     // `Tensor[f32, d1, d2, ...]`: f32 elements and at least one dimension.
@@ -301,7 +336,7 @@ impl Checker {
 
                 let variable = match iterable {
                     Type::Range => Type::I32,
-                    Type::Array(element, _) => *element,
+                    Type::Array(element, _) | Type::List(element) => *element,
                     Type::Tensor(shape) => tensor_row(&shape),
                     Type::Error => Type::Error,
                     other => {
@@ -444,6 +479,24 @@ impl Checker {
     // Checks an expression that must have the type `expected`. 
     // The only difference from `value_type` is that a nested literal such as `[[1.0, 2.0], [3.0, 4.0]]` can become a tensor when a tensor is expected.
     fn check_against(&mut self, expression: &Expression, expected: &Type) -> Type {
+        // After a bad type, `[]` is not reported again.
+        if let (Type::Error, Expression::Array(node)) = (expected, expression) {
+            if node.elements.is_empty() {
+                return Type::Error;
+            }
+        }
+
+        // A literal such as `[]` or `[1, 2]` becomes a list when a list is expected.
+        if let (Type::List(element), Expression::Array(node)) = (expected, expression) {
+            for item in &node.elements {
+                let found = self.check_against(item, element);
+
+                self.expect(element, &found, item.span());
+            }
+
+            return expected.clone();
+        }
+
         if let (Type::Tensor(shape), Expression::Array(node)) = (expected, expression) {
             self.check_tensor_elements(node, shape);
 
@@ -611,6 +664,7 @@ impl Checker {
 
                 *element
             }
+            Type::List(element) => *element,
             Type::Tensor(shape) => {
                 if let Some(value) = constant_index(index) {
                     if value < 0 || value >= shape[0] as i64 {
@@ -706,8 +760,24 @@ impl Checker {
     fn check_binary(&mut self, node: &BinaryExpression) -> Type {
         use BinaryOperator::*;
 
-        let left = self.value_type(&node.left);
-        let right = self.value_type(&node.right);
+        // `xs is equal to [1, 2]`: a literal next to a list is read as a list.
+        let comparing = matches!(node.operator, Equal | NotEqual);
+        let (left, right) = if comparing && matches!(*node.right, Expression::Array(_)) {
+            let left = self.value_type(&node.left);
+            let right = self.check_against(&node.right, &left);
+
+            (left, right)
+        } else if comparing && matches!(*node.left, Expression::Array(_)) {
+            let right = self.value_type(&node.right);
+            let left = self.check_against(&node.left, &right);
+
+            (left, right)
+        } else {
+            let left = self.value_type(&node.left);
+            let right = self.value_type(&node.right);
+
+            (left, right)
+        };
         let operator = operator_text(node.operator);
         let has_error = left.is_error() || right.is_error();
 
@@ -946,6 +1016,37 @@ impl Checker {
                     Type::F32
                 }
             },
+            Builtin::Append => self.check_append_call(call),
+            Builtin::Split => self.check_signature(
+                "split",
+                call,
+                &[Type::String, Type::String],
+                Type::List(Box::new(Type::String)),
+            ),
+            Builtin::Join => self.check_signature(
+                "join",
+                call,
+                &[Type::List(Box::new(Type::String)), Type::String],
+                Type::String,
+            ),
+            Builtin::Lines => self.check_signature(
+                "lines",
+                call,
+                &[Type::String],
+                Type::List(Box::new(Type::String)),
+            ),
+            Builtin::ReadLines => self.check_signature(
+                "read_lines",
+                call,
+                &[Type::String],
+                Type::List(Box::new(Type::String)),
+            ),
+            Builtin::WriteLines => self.check_signature(
+                "write_lines",
+                call,
+                &[Type::String, Type::List(Box::new(Type::String))],
+                Type::Unit,
+            ),
             Builtin::Ask => self.check_string_arguments("ask", call, Type::String),
             Builtin::ToI32 => self.check_string_arguments("to_i32", call, Type::I32),
             Builtin::ToF32 => self.check_string_arguments("to_f32", call, Type::F32),
@@ -967,6 +1068,67 @@ impl Checker {
                 }
             },
         }
+    }
+
+    // A built-in with fixed parameter types (the argument count was checked already).
+    fn check_signature(
+        &mut self,
+        function: &str,
+        call: &FunctionCall,
+        parameters: &[Type],
+        result: Type,
+    ) -> Type {
+        for (index, (argument, expected)) in call.arguments.iter().zip(parameters).enumerate() {
+            let found = self.check_against(argument, expected);
+
+            if !expected.matches(&found) {
+                self.error(
+                    SemanticErrorKind::ArgumentTypeMismatch {
+                        function: function.to_string(),
+                        position: index + 1,
+                        expected: expected.clone(),
+                        found,
+                    },
+                    argument.span(),
+                );
+            }
+        }
+
+        result
+    }
+
+    // `append(xs, v)`: `xs` is a List and `v` has the type of its elements.
+    fn check_append_call(&mut self, call: &FunctionCall) -> Type {
+        let [list, value] = &call.arguments[..] else {
+            return Type::Unit;
+        };
+
+        match self.value_type(list) {
+            Type::List(element) => {
+                let found = self.check_against(value, &element);
+
+                if !element.matches(&found) {
+                    self.error(
+                        SemanticErrorKind::ArgumentTypeMismatch {
+                            function: "append".to_string(),
+                            position: 2,
+                            expected: *element,
+                            found,
+                        },
+                        value.span(),
+                    );
+                }
+            }
+            Type::Error => {
+                self.value_type(value);
+            }
+            found => {
+                self.value_type(value);
+                self.error(SemanticErrorKind::ExpectedList { found }, list.span());
+            }
+        }
+
+        Type::Unit
     }
 
     // A built-in whose arguments are all Strings (prompts, paths, file contents, numbers written as text). 
@@ -1064,14 +1226,14 @@ impl Checker {
         Type::Tensor(shape)
     }
 
-    // `length(xs)` accepts any array and gives an i32.
+    // `length(xs)` accepts an array, a list, a tensor or a String and gives an i32.
     fn check_length_call(&mut self, call: &FunctionCall) -> Type {
         for argument in &call.arguments {
             let found = self.value_type(argument);
 
             if !matches!(
                 found,
-                Type::Array(..) | Type::Tensor(_) | Type::String | Type::Error
+                Type::Array(..) | Type::List(_) | Type::Tensor(_) | Type::String | Type::Error
             ) {
                 self.error(SemanticErrorKind::ExpectedArray { found }, argument.span());
             }
