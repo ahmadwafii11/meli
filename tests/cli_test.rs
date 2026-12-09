@@ -319,3 +319,104 @@ fn test_check_limits_the_errors_and_does_not_count_the_note() {
     assert!(text.contains("note: too many errors; only the first 20 are shown"));
     assert!(text.ends_with(&format!("found 20 errors in {path}\n")));
 }
+
+// ----------------------------------------------------------
+// input and files
+// ----------------------------------------------------------
+
+// Runs `meli run` with `input` on stdin, in `dir` when given.
+fn meli_run_with_input(path: &str, input: &str, dir: Option<&PathBuf>) -> Output {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let mut command = Command::new(env!("CARGO_BIN_EXE_meli"));
+
+    command
+        .args(["run", path])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    if let Some(dir) = dir {
+        command.current_dir(dir);
+    }
+
+    let mut child = command.spawn().expect("could not run meli");
+
+    // The program may finish without reading everything; that is not an error here.
+    let _ = child.stdin.take().unwrap().write_all(input.as_bytes());
+
+    child.wait_with_output().unwrap()
+}
+
+#[test]
+fn test_run_reads_input_from_stdin() {
+    let output = meli_run_with_input(&example("input.mlg"), "Meli\n20\n22\n1.5\n", None);
+
+    assert_eq!(code(&output), 0, "{}", stderr(&output));
+    assert_eq!(
+        stdout(&output),
+        "What is your name? First whole number: Second whole number: A price: \
+         Hello, Meli!\n20 + 22 = 42\nTwo of them cost 3.0\n"
+    );
+}
+
+#[test]
+fn test_run_with_no_input_stops_at_ask_with_exit_code_2() {
+    let output = meli_run_with_input(&example("input.mlg"), "", None);
+    let text = stderr(&output);
+
+    assert_eq!(code(&output), 2);
+    assert_eq!(stdout(&output), "What is your name? ");
+    assert!(text.contains("runtime error: `ask` found no more input to read"));
+    assert!(text.contains("ask(\"What is your name? \")"));
+}
+
+#[test]
+fn test_run_reports_text_that_is_not_a_number() {
+    let output = meli_run_with_input(&example("input.mlg"), "Meli\nabc\n", None);
+
+    assert_eq!(code(&output), 2);
+    assert!(stderr(&output).contains("cannot read \"abc\" as i32"));
+}
+
+#[test]
+fn test_check_does_not_read_input() {
+    let output = meli(&["check", &example("input.mlg")]);
+
+    assert_eq!(code(&output), 0);
+}
+
+#[test]
+fn test_the_files_example_writes_a_file_in_the_current_folder() {
+    let dir = std::env::temp_dir().join(format!("meli-cli-files-{}", std::process::id()));
+
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+
+    let output = meli_run_with_input(&example("files.mlg"), "", Some(&dir));
+
+    assert_eq!(code(&output), 0, "{}", stderr(&output));
+    assert_eq!(
+        stdout(&output),
+        "meli_files_example.txt has 18 characters:\nline one\nline two\n\n"
+    );
+    assert_eq!(
+        fs::read_to_string(dir.join("meli_files_example.txt")).unwrap(),
+        "line one\nline two\n"
+    );
+
+    // Running again starts from a fresh file, not a longer one.
+    let again = meli_run_with_input(&example("files.mlg"), "", Some(&dir));
+
+    assert_eq!(stdout(&again), stdout(&output));
+}
+
+#[test]
+fn test_a_missing_file_stops_the_program_with_exit_code_2() {
+    let path = program("missing_file.mlg", "show read_file(\"no_such_file.txt\")\n");
+    let output = meli(&["run", &path]);
+
+    assert_eq!(code(&output), 2);
+    assert!(stderr(&output).contains("file `no_such_file.txt`: "));
+}

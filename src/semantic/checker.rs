@@ -2,6 +2,7 @@ use super::error::{SemanticError, SemanticErrorKind};
 use super::resolver::analyze;
 use super::scope::ScopeStack;
 use super::types::Type;
+
 use crate::ast::*;
 use crate::span::Span;
 
@@ -12,8 +13,8 @@ pub fn check(program: &Program) -> Result<(), Vec<SemanticError>> {
     check_types(program)
 }
 
-// Type checking alone. It expects names to be valid; a name it cannot find is
-// skipped silently (see `check` for the full pipeline).
+// Type checking alone. 
+// It expects names to be valid; a name it cannot find is skipped silently (see `check` for the full pipeline).
 pub fn check_types(program: &Program) -> Result<(), Vec<SemanticError>> {
     let mut checker = Checker {
         scopes: ScopeStack::new(),
@@ -32,6 +33,13 @@ pub fn check_types(program: &Program) -> Result<(), Vec<SemanticError>> {
         ("sum", Builtin::Sum),
         ("relu", Builtin::Relu),
         ("exp", Builtin::Exp),
+        ("ask", Builtin::Ask),
+        ("to_i32", Builtin::ToI32),
+        ("to_f32", Builtin::ToF32),
+        ("read_file", Builtin::ReadFile),
+        ("write_file", Builtin::WriteFile),
+        ("append_file", Builtin::AppendFile),
+        ("file_exists", Builtin::FileExists),
     ] {
         checker.declare(name, Entry::Builtin(builtin));
     }
@@ -62,6 +70,15 @@ enum Builtin {
     Sum, // `sum(t)`: the sum of all elements, as an f32.
     Relu, // `relu(x)` and `exp(x)`: on an f32, or on every element of a tensor.
     Exp,
+    Ask, // `ask(prompt)`: one line typed by the user, as a String.
+    ToI32, // `to_i32(s)` and `to_f32(s)`: a number read from text.
+    ToF32,
+
+    // `read_file(path)`, `write_file(path, text)`, `append_file(path, text)`, `file_exists(path)`.
+    ReadFile,
+    WriteFile,
+    AppendFile,
+    FileExists,
 }
 
 // The most elements a tensor made by `zeros` or `ones` may have.
@@ -694,8 +711,7 @@ impl Checker {
         let operator = operator_text(node.operator);
         let has_error = left.is_error() || right.is_error();
 
-        // Comparisons and logical operators always produce bool, so later
-        // checks (such as a `when` condition) still work after an operand error.
+        // Comparisons and logical operators always produce bool, so later checks (such as a `when` condition) still work after an operand error.
         match node.operator {
             And | Or => {
                 if !has_error && !(left == Type::Bool && right == Type::Bool) {
@@ -930,6 +946,13 @@ impl Checker {
                     Type::F32
                 }
             },
+            Builtin::Ask => self.check_string_arguments("ask", call, Type::String),
+            Builtin::ToI32 => self.check_string_arguments("to_i32", call, Type::I32),
+            Builtin::ToF32 => self.check_string_arguments("to_f32", call, Type::F32),
+            Builtin::ReadFile => self.check_string_arguments("read_file", call, Type::String),
+            Builtin::WriteFile => self.check_string_arguments("write_file", call, Type::Unit),
+            Builtin::AppendFile => self.check_string_arguments("append_file", call, Type::Unit),
+            Builtin::FileExists => self.check_string_arguments("file_exists", call, Type::Bool),
             Builtin::Relu | Builtin::Exp => match self.single_argument(call) {
                 found @ (Type::F32 | Type::Tensor(_) | Type::Error) => found,
                 other => {
@@ -946,8 +969,36 @@ impl Checker {
         }
     }
 
-    // The type of the only argument. All arguments are checked; a wrong count is a
-    // name-resolution error, so with no argument there is nothing to report here.
+    // A built-in whose arguments are all Strings (prompts, paths, file contents, numbers written as text). 
+    // A wrong count is a name-resolution error.
+    fn check_string_arguments(
+        &mut self,
+        function: &str,
+        call: &FunctionCall,
+        result: Type,
+    ) -> Type {
+        for (index, argument) in call.arguments.iter().enumerate() {
+            let found = self.value_type(argument);
+
+            if !Type::String.matches(&found) {
+                self.error(
+                    SemanticErrorKind::ArgumentTypeMismatch {
+                        function: function.to_string(),
+                        position: index + 1,
+                        expected: Type::String,
+                        found,
+                    },
+                    argument.span(),
+                );
+            }
+        }
+
+        result
+    }
+
+    // The type of the only argument. 
+    // All arguments are checked; 
+    // a wrong count is a name-resolution error, so with no argument there is nothing to report here.
     fn single_argument(&mut self, call: &FunctionCall) -> Type {
         let types: Vec<Type> = call
             .arguments
@@ -1030,8 +1081,7 @@ impl Checker {
     }
 }
 
-// What `t[i]` gives for a tensor of this shape: an f32 for a vector, otherwise
-// a tensor with the first dimension removed.
+// What `t[i]` gives for a tensor of this shape: an f32 for a vector, otherwise a tensor with the first dimension removed.
 fn tensor_row(shape: &[usize]) -> Type {
     if shape.len() == 1 {
         Type::F32

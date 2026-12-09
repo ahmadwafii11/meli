@@ -115,7 +115,7 @@ found 1 error in main.mlg
 Perbandingan sintaks dengan Python, JavaScript, Rust, dan Go ada di bagian [MeliLang dibandingkan bahasa lain](#melilang-dibandingkan-bahasa-lain).
 
 Contoh lengkap ada di folder [`examples/`](examples): `hello`, `factorial`, `fizzbuzz`,
-`arrays` (bubble sort), `tensors` (satu lapisan linear), `ml_builtins` (forward pass dengan `relu`, `exp`, `sum`), `strings` (gabung string dan interpolasi), dan `training` (gradient descent).
+`arrays` (bubble sort), `tensors` (satu lapisan linear), `ml_builtins` (forward pass dengan `relu`, `exp`, `sum`), `strings` (gabung string dan interpolasi), `input` (`ask` dan angka dari pengguna), `files` (baca dan tulis file), dan `training` (gradient descent).
 
 ## MeliLang dibandingkan bahasa lain
 
@@ -665,6 +665,83 @@ fmt.Printf("%s: %d\n", name, score+1)
 fmt.Println(utf8.RuneCountInString("héllo"))
 ```
 
+### Input dan file
+
+`ask(prompt)` mencetak prompt, lalu membaca satu baris dari keyboard sebagai `String`.
+`to_i32(s)` dan `to_f32(s)` mengubah teks menjadi angka. Teks yang bukan angka, atau input yang
+sudah habis, menghentikan program dengan error runtime (exit code 2); MeliLang belum punya
+`Option` atau `Result`. File dibaca dan ditulis seutuhnya sebagai teks: `read_file`,
+`write_file` (menimpa), `append_file` (menambah), dan `file_exists`. Path relatif terhadap
+folder tempat `meli` dijalankan. `meli check` tidak pernah membaca atau menulis apa pun.
+
+**MeliLang**
+```text
+let name be ask("Name: ")
+let age be to_i32(ask("Age: "))
+
+write_file("notes.txt", f"{name} is {age}\n")
+append_file("notes.txt", "done\n")
+
+when file_exists("notes.txt"):
+    show read_file("notes.txt")
+```
+
+**Python**
+```python
+name = input("Name: ")
+age = int(input("Age: "))
+
+with open("notes.txt", "w") as f:
+    f.write(f"{name} is {age}\n")
+with open("notes.txt", "a") as f:
+    f.write("done\n")
+
+import os
+if os.path.exists("notes.txt"):
+    print(open("notes.txt").read())
+```
+
+**JavaScript (Node.js)**
+```javascript
+const fs = require("fs");
+const readline = require("readline/promises");
+
+const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+const name = await rl.question("Name: ");
+const age = parseInt(await rl.question("Age: "), 10);
+
+fs.writeFileSync("notes.txt", `${name} is ${age}\n`);
+fs.appendFileSync("notes.txt", "done\n");
+
+if (fs.existsSync("notes.txt")) {
+  console.log(fs.readFileSync("notes.txt", "utf8"));
+}
+```
+
+**Rust**
+```rust
+use std::{fs, io::{self, Write}};
+
+let mut name = String::new();
+print!("Name: ");
+io::stdout().flush()?;
+io::stdin().read_line(&mut name)?;
+let name = name.trim();
+
+fs::write("notes.txt", format!("{name}\n"))?;
+```
+
+**Go**
+```go
+reader := bufio.NewReader(os.Stdin)
+fmt.Print("Name: ")
+name, _ := reader.ReadString('\n')
+
+os.WriteFile("notes.txt", []byte(name), 0644)
+data, _ := os.ReadFile("notes.txt")
+fmt.Println(string(data))
+```
+
 ### Tensor dan perkalian matriks
 
 Ini bagian yang tidak ada di bahasa lain di atas. Bentuk (shape) tensor adalah bagian dari tipe,
@@ -717,10 +794,10 @@ eksternal, dan bentuknya baru dicek saat berjalan.
 | Perkalian matriks | `@`, bentuk dicek di kompilasi | `@` (NumPy), dicek saat jalan | tidak ada | library | library |
 | Titik masuk | tidak ada `main` | tidak ada `main` | tidak ada `main` | `fn main` | `func main` |
 
-### Yang belum ada di MeliLang
+### Yang belum terdapat di MeliLang
 
 - Literal string atau kurung kurawal di dalam `{...}` pada interpolasi (taruh dulu di variabel), dan perbandingan urutan string (`is less than`).
-- Input dari pengguna dan operasi file.
+- Membaca file per baris, membelah string (`split`), dan operasi folder atau hapus file. Itu menunggu array berukuran dinamis.
 - Array berukuran dinamis (`append`), array kosong, dan tipe `List`, `Option`, `Result`.
 - Konversi tipe eksplisit antara `i32` dan `f32`.
 - Fungsi sebagai nilai, closure, struct, dan modul bawaan. Baris `use ml` hanya mencatat nama modul.
@@ -769,8 +846,8 @@ CI (GitHub Actions) menjalankan ketiganya, lalu menjalankan semua program di `ex
 | 11 | fungsi bawaan ML (`zeros`, `ones`, `transpose`, `sum`, `relu`, `exp`) | selesai |
 | 12 | `break` dan `continue` | selesai |
 | 13 | string: `+`, `text()`, `length()`, interpolasi `f"..."` | selesai |
-| 14 | input (`ask`, `to_i32`, `to_f32`) dan file (`read_file`, `write_file`, `append_file`, `file_exists`) | tahap selanjutnya |
-
+| 14 | input (`ask`, `to_i32`, `to_f32`) dan file (`read_file`, `write_file`, `append_file`, `file_exists`) | selesai |
+| 15 | `List[T]`, `[]`, `append`, `split`, `join`, `lines`, `read_lines`, `write_lines` | tahap selanjutnya |
 ## Lisensi
 
 [Apache-2.0](LICENSE)

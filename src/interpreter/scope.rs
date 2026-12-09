@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 
 use super::value::Value;
+
 use crate::ast::FunctionDefinition;
 
 #[derive(Clone)]
@@ -29,6 +30,13 @@ pub enum BuiltinFunction {
     Sum,
     Relu,
     Exp,
+    Ask,
+    ToI32,
+    ToF32,
+    ReadFile,
+    WriteFile,
+    AppendFile,
+    FileExists,
 }
 
 // A run-time scope. 

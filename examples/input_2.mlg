@@ -1,0 +1,8 @@
+let name be ask("Name: ")
+let age be to_i32(ask("Age: "))
+
+write_file("notes.txt", f"{name} is {age}\n")
+append_file("notes.txt", "done\n")
+
+when file_exists("notes.txt"):
+    show read_file("notes.txt")

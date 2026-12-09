@@ -1,8 +1,8 @@
 use std::fs;
-use std::io::Write;
+use std::io::{BufRead, Write};
 
 use crate::diagnostic::{render, Diagnostic};
-use crate::driver::{compile, run_source, RunError};
+use crate::driver::{compile, run_source_with_input, RunError};
 
 pub const EXIT_OK: i32 = 0;
 pub const EXIT_COMPILE_ERROR: i32 = 1;
@@ -19,8 +19,19 @@ Commands:
   version        Show the version
 ";
 
-// Runs the command line. Returns the exit code.
+// Runs the command line. 
+// Returns the exit code.
 pub fn run_cli(args: &[String], out: &mut (dyn Write + Send), err: &mut dyn Write) -> i32 {
+    run_cli_with_input(args, &mut std::io::empty(), out, err)
+}
+
+// Like `run_cli`, with the lines `ask` reads coming from `input` (stdin in `meli`).
+pub fn run_cli_with_input(
+    args: &[String],
+    input: &mut (dyn BufRead + Send),
+    out: &mut (dyn Write + Send),
+    err: &mut dyn Write,
+) -> i32 {
     let command = args.first().map(String::as_str);
 
     match command {
@@ -31,7 +42,7 @@ pub fn run_cli(args: &[String], out: &mut (dyn Write + Send), err: &mut dyn Writ
                 return EXIT_USAGE;
             };
 
-            run_file(command == Some("run"), path, out, err)
+            run_file(command == Some("run"), path, input, out, err)
         }
         Some("help") | Some("--help") | Some("-h") => {
             let _ = write!(out, "{USAGE}");
@@ -53,7 +64,7 @@ pub fn run_cli(args: &[String], out: &mut (dyn Write + Send), err: &mut dyn Writ
     }
 }
 
-fn run_file(run: bool, path: &str, out: &mut (dyn Write + Send), err: &mut dyn Write) -> i32 {
+fn run_file(run: bool, path: &str, input: &mut (dyn BufRead + Send), out: &mut (dyn Write + Send), err: &mut dyn Write) -> i32 {
     let source = match fs::read_to_string(path) {
         Ok(source) => source,
         Err(error) => {
@@ -72,7 +83,7 @@ fn run_file(run: bool, path: &str, out: &mut (dyn Write + Send), err: &mut dyn W
         };
     }
 
-    match run_source(&source, out) {
+    match run_source_with_input(&source, input, out) {
         Ok(()) => EXIT_OK,
         Err(RunError::Compile(diagnostics)) => {
             report_compile_errors(path, &source, &diagnostics, err)

@@ -6,7 +6,7 @@ use crate::span::{Position, Span};
 
 // Functions that exist in every program. 
 // They live in a scope outside the program's own, so a program may define a name of its own that hides one.
-pub const BUILTIN_FUNCTIONS: [(&str, Arity); 8] = [
+pub const BUILTIN_FUNCTIONS: [(&str, Arity); 15] = [
     ("length", Arity::Exactly(1)),
     ("text", Arity::Exactly(1)),
     ("zeros", Arity::Any),
@@ -15,6 +15,13 @@ pub const BUILTIN_FUNCTIONS: [(&str, Arity); 8] = [
     ("sum", Arity::Exactly(1)),
     ("relu", Arity::Exactly(1)),
     ("exp", Arity::Exactly(1)),
+    ("ask", Arity::Exactly(1)),
+    ("to_i32", Arity::Exactly(1)),
+    ("to_f32", Arity::Exactly(1)),
+    ("read_file", Arity::Exactly(1)),
+    ("write_file", Arity::Exactly(2)),
+    ("append_file", Arity::Exactly(2)),
+    ("file_exists", Arity::Exactly(1)),
 ];
 
 #[derive(Clone, Copy)]
@@ -248,7 +255,7 @@ impl Resolver {
         self.error(kind, assignment.target.span);
     }
 
-    // Looks a name up and reports undefined names and outer variables used inside functions.
+    // Looks a name up and reports undefined names and outer variables used inside functions. 
     // Returns the symbol only when the use is legal.
     fn resolve(&mut self, identifier: &Identifier) -> Option<Symbol> {
         let Some(lookup) = self.scopes.lookup(&identifier.name) else {

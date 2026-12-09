@@ -66,7 +66,7 @@ Aturan:
 - `use ml.layers` hanya mencatat nama modul `ml` di scope saat ini. Isi modul tidak diperiksa, karena member access belum ada di v0.1.0.
 - `use ml` yang diulang di scope yang sama tidak menjadi error.
 - `use ml` ketika `ml` sudah dideklarasikan sebagai hal lain adalah `AlreadyDeclared`.
-- Fungsi bawaan adalah `length`, `text`, `zeros`, `ones`, `transpose`, `sum`, `relu`, dan `exp` (lihat 7.1.3). Semuanya berada di scope prelude di luar scope global, sehingga program boleh menyembunyikannya dengan mendeklarasikan nama yang sama. Jumlah argumen diperiksa di sini (`WrongArgumentCount`), kecuali `zeros` dan `ones` yang menerima satu argumen atau lebih dan diperiksa oleh type checker. Memanggil fungsi lain yang tidak didefinisikan di program adalah `UndefinedName`.
+- Fungsi bawaan adalah `length`, `text`, `zeros`, `ones`, `transpose`, `sum`, `relu`, `exp`, `ask`, `to_i32`, `to_f32`, `read_file`, `write_file`, `append_file`, dan `file_exists` (lihat 7.1.3). Semuanya berada di scope prelude di luar scope global, sehingga program boleh menyembunyikannya dengan mendeklarasikan nama yang sama. Jumlah argumen diperiksa di sini (`WrongArgumentCount`), kecuali `zeros` dan `ones` yang menerima satu argumen atau lebih dan diperiksa oleh type checker. Memanggil fungsi lain yang tidak didefinisikan di program adalah `UndefinedName`.
 
 ## 7. Type Checker
 
@@ -101,6 +101,18 @@ Kecocokan tipe array bersifat mendalam: elemen dan panjang harus sama. `Array[i3
 - `text(x)` menerima `i32`, `f32`, `bool`, `char`, `String`, array, dan tensor, dan menghasilkan `String`. `Range` adalah `NotConvertibleToText`.
 - `f"...{e}..."` bertipe `String`; setiap `e` diperiksa seperti ekspresi biasa dan harus punya bentuk teks (aturan sama dengan `text`).
 - Urutan string (`is less than`, dst.) tidak berlaku.
+
+### 7.1.1b. Input dan file
+
+Semua argumennya `String`; tipe lain adalah `ArgumentTypeMismatch`. Jumlah argumen diperiksa name resolution.
+
+| Fungsi | Argumen | Hasil |
+|---|---|---|
+| `ask(prompt)` | String | String |
+| `to_i32(s)`, `to_f32(s)` | String | i32, f32 |
+| `read_file(path)` | String | String |
+| `write_file(path, text)`, `append_file(path, text)` | String, String | tidak ada (hanya sebagai pernyataan; sebagai nilai adalah `VoidValue`) |
+| `file_exists(path)` | String | bool |
 
 ### 7.1.2. Tensor
 

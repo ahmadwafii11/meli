@@ -1,5 +1,5 @@
 use std::cmp::Ordering;
-use std::io::Write;
+use std::io::{BufRead, Read, Write};
 use std::rc::Rc;
 
 use super::error::{RuntimeError, RuntimeErrorKind};
@@ -22,8 +22,8 @@ enum Flow {
     Continue,
 }
 
-pub fn run_program(program: &Program, output: &mut dyn Write) -> Result<()> {
-    let mut interpreter = Interpreter { output, depth: 0 };
+pub fn run_program(program: &Program, input: &mut dyn BufRead, output: &mut dyn Write) -> Result<()> {
+    let mut interpreter = Interpreter {input, output, depth: 0};
 
     // Built-in functions live in a scope outside the program's, so a program can hide them.
     let prelude = Scope::new(None);
@@ -37,6 +37,13 @@ pub fn run_program(program: &Program, output: &mut dyn Write) -> Result<()> {
         ("sum", BuiltinFunction::Sum),
         ("relu", BuiltinFunction::Relu),
         ("exp", BuiltinFunction::Exp),
+        ("ask", BuiltinFunction::Ask),
+        ("to_i32", BuiltinFunction::ToI32),
+        ("to_f32", BuiltinFunction::ToF32),
+        ("read_file", BuiltinFunction::ReadFile),
+        ("write_file", BuiltinFunction::WriteFile),
+        ("append_file", BuiltinFunction::AppendFile),
+        ("file_exists", BuiltinFunction::FileExists),
     ] {
         prelude.declare(name, Binding::Builtin(builtin));
     }
@@ -49,6 +56,7 @@ pub fn run_program(program: &Program, output: &mut dyn Write) -> Result<()> {
 }
 
 struct Interpreter<'o> {
+    input: &'o mut dyn BufRead,
     output: &'o mut dyn Write,
     depth: usize, // The number of function calls currently in progress.
 }
@@ -410,6 +418,17 @@ impl<'o> Interpreter<'o> {
             Some(Binding::Builtin(BuiltinFunction::Text)) => {
                 return self.eval_text(node, scope);
             }
+            Some(Binding::Builtin(
+                builtin @ (BuiltinFunction::Ask
+                | BuiltinFunction::ToI32
+                | BuiltinFunction::ToF32
+                | BuiltinFunction::ReadFile
+                | BuiltinFunction::WriteFile
+                | BuiltinFunction::AppendFile
+                | BuiltinFunction::FileExists),
+            )) => {
+                return self.eval_io_builtin(builtin, node, scope);
+            }
             Some(Binding::Builtin(builtin)) => {
                 return self.eval_tensor_builtin(builtin, node, scope);
             }
@@ -513,6 +532,125 @@ impl<'o> Interpreter<'o> {
         }
     }
 
+    // `ask`, `to_i32`, `to_f32` and the file functions. 
+    // Every argument is a String.
+    fn eval_io_builtin<'a>(
+        &mut self,
+        builtin: BuiltinFunction,
+        node: &'a FunctionCall,
+        scope: &Rc<Scope<'a>>,
+    ) -> Result<Value> {
+        let mut arguments = Vec::with_capacity(node.arguments.len());
+
+        for argument in &node.arguments {
+            match self.eval(argument, scope)? {
+                Value::String(text) => arguments.push(text),
+                _ => return Err(internal("this built-in needs Strings", node.span)),
+            }
+        }
+
+        let span = node.span;
+        let file_error = |path: &str, problem: &dyn std::fmt::Display| {
+            error(
+                RuntimeErrorKind::FileError {
+                    path: path.to_string(),
+                    message: problem.to_string(),
+                },
+                span,
+            )
+        };
+
+        match (builtin, &arguments[..]) {
+            (BuiltinFunction::Ask, [prompt]) => {
+                self.output
+                    .write_all(prompt.as_bytes())
+                    .and_then(|()| self.output.flush())
+                    .map_err(|problem| {
+                        error(
+                            RuntimeErrorKind::OutputFailed {
+                                message: problem.to_string(),
+                            },
+                            span,
+                        )
+                    })?;
+
+                let mut line = String::new();
+
+                match self.input.read_line(&mut line) {
+                    Ok(0) => Err(error(RuntimeErrorKind::EndOfInput, span)),
+                    Ok(_) => {
+                        if line.ends_with('\n') {
+                            line.pop();
+
+                            if line.ends_with('\r') {
+                                line.pop();
+                            }
+                        }
+
+                        checked_text(line, span)
+                    }
+                    Err(problem) => Err(error(
+                        RuntimeErrorKind::InputFailed {
+                            message: problem.to_string(),
+                        },
+                        span,
+                    )),
+                }
+            }
+            (BuiltinFunction::ToI32, [text]) => text
+                .trim()
+                .parse::<i32>()
+                .map(Value::I32)
+                .map_err(|_| invalid_number(text, "i32", span)),
+            (BuiltinFunction::ToF32, [text]) => match text.trim().parse::<f32>() {
+                Ok(number) if number.is_finite() => Ok(Value::F32(number)),
+                _ => Err(invalid_number(text, "f32", span)),
+            },
+            (BuiltinFunction::ReadFile, [path]) => {
+                let file =
+                    std::fs::File::open(path).map_err(|problem| file_error(path, &problem))?;
+                let mut bytes = Vec::new();
+
+                // One byte more than the limit shows that the file is too big.
+                file.take(MAX_STRING_BYTES as u64 + 1)
+                    .read_to_end(&mut bytes)
+                    .map_err(|problem| file_error(path, &problem))?;
+
+                if bytes.len() > MAX_STRING_BYTES {
+                    return Err(error(
+                        RuntimeErrorKind::StringTooLong {
+                            limit: MAX_STRING_BYTES,
+                        },
+                        span,
+                    ));
+                }
+
+                String::from_utf8(bytes)
+                    .map(Value::String)
+                    .map_err(|_| file_error(path, &"the file is not valid UTF-8 text"))
+            }
+            (BuiltinFunction::WriteFile, [path, text]) => {
+                std::fs::write(path, text).map_err(|problem| file_error(path, &problem))?;
+
+                Ok(Value::Unit)
+            }
+            (BuiltinFunction::AppendFile, [path, text]) => {
+                std::fs::OpenOptions::new()
+                    .append(true)
+                    .create(true)
+                    .open(path)
+                    .and_then(|mut file| file.write_all(text.as_bytes()))
+                    .map_err(|problem| file_error(path, &problem))?;
+
+                Ok(Value::Unit)
+            }
+            (BuiltinFunction::FileExists, [path]) => {
+                Ok(Value::Bool(std::path::Path::new(path).exists()))
+            }
+            _ => Err(internal("invalid arguments for a built-in function", span)),
+        }
+    }
+
     // `length(xs)`
     fn eval_length<'a>(&mut self, node: &'a FunctionCall, scope: &Rc<Scope<'a>>) -> Result<Value> {
         let [argument] = &node.arguments[..] else {
@@ -548,8 +686,19 @@ impl<'o> Interpreter<'o> {
     }
 }
 
-// The most bytes a String may have; this keeps a loop that doubles a string from using all the memory.
-pub const MAX_STRING_BYTES: usize = 16 * 1024 * 1024;
+pub const MAX_STRING_BYTES: usize = 16 * 1024 * 1024; // The most bytes a String may have; this keeps a loop that doubles a string from using all the memory.
+
+fn invalid_number(text: &str, expected: &'static str, span: Span) -> RuntimeError {
+    let shown: String = text.trim().chars().take(40).collect(); // A long text is cut so the message stays on one line.
+
+    error(
+        RuntimeErrorKind::InvalidNumber {
+            text: shown,
+            expected,
+        },
+        span,
+    )
+}
 
 fn checked_text(text: String, span: Span) -> Result<Value> {
     if text.len() > MAX_STRING_BYTES {
@@ -757,8 +906,8 @@ fn filled_tensor(shape: &[usize], fill: f32) -> Value {
     }
 }
 
-// Adds every element, in row-major order, to the running total. The fixed order
-// makes the result the same on every run.
+// Adds every element, in row-major order, to the running total. 
+// The fixed order makes the result the same on every run.
 fn add_all(value: &Value, total: &mut f32) -> bool {
     match value {
         Value::F32(x) => {

@@ -114,7 +114,7 @@ Operan dan argumen fungsi dievaluasi dari kiri ke kanan. Nilai sebuah deklarasi 
 ### 5.7. Keterbatasan yang diketahui
 
 - **Konstanta atau fungsi dipakai sebelum didefinisikan saat berjalan.** Fungsi dapat dipanggil sebelum definisinya, tetapi konstanta `define` baru ada setelah barisnya berjalan. Memanggil fungsi yang memakai konstanta sebelum baris `define` konstanta itu dieksekusi menghasilkan `UninitializedName`. Name resolution tidak mendeteksinya karena memeriksa teks, bukan urutan eksekusi.
-- Belum ada input (membaca dari pengguna) atau operasi file. Fungsi bawaan: `length`, `text`, `zeros`, `ones`, `transpose`, `sum`, `relu`, `exp`.
+- Belum ada operasi folder, penghapusan file, atau pembacaan per baris. Fungsi bawaan: `length`, `text`, `ask`, `to_i32`, `to_f32`, `read_file`, `write_file`, `append_file`, `file_exists`, `zeros`, `ones`, `transpose`, `sum`, `relu`, `exp`.
 
 ### 5.8. Array
 
@@ -130,6 +130,13 @@ Operan dan argumen fungsi dievaluasi dari kiri ke kanan. Nilai sebuah deklarasi 
 - `length(s)` menghitung karakter Unicode, bukan byte: `length("héllo")` adalah 5.
 - Hasil gabungan atau interpolasi dibatasi 16 MB (`MAX_STRING_BYTES`); lebih dari itu adalah `StringTooLong`, sehingga loop `set s to s + s` berhenti dengan error, bukan menghabiskan memori.
 
+### 5.8b. Input dan file
+
+- **`ask(prompt)`** menulis `prompt` ke output tanpa baris baru, mengosongkan buffer, lalu membaca satu baris dari input. `\n` atau `\r\n` di akhir dibuang (hanya satu). Baris terakhir tanpa line ending tetap dibaca. Input habis adalah `EndOfInput`; kegagalan baca (misalnya bukan UTF-8) adalah `InputFailed`. `meli run` memakai stdin; tanpa input (`run`/`run_source`), `ask` selalu `EndOfInput`.
+- **`to_i32(s)`, `to_f32(s)`** membuang spasi di awal dan akhir lalu mem-parse. Teks yang bukan angka, di luar jangkauan, atau (untuk f32) bukan bilangan terhingga (`nan`, `inf`, `1e99`) adalah `InvalidNumber`; pesan memotong teks panjang menjadi 40 karakter.
+- **`read_file`** membaca seluruh file sebagai UTF-8, paling banyak 16 MB (lebih dari itu `StringTooLong`). **`write_file`** menimpa atau membuat file; **`append_file`** menambah di akhir atau membuat file. **`file_exists`** benar juga untuk folder. Kegagalan I/O adalah `FileError { path, message }` dengan pesan dari sistem operasi.
+- Path relatif terhadap direktori kerja `meli`; tidak ada sandbox. `meli check` tidak menjalankan apa pun.
+
 ### 5.9. Tensor
 
 - Di runtime tensor adalah `Value::Array` bersarang yang berisi `F32`; shape sudah dijamin oleh type checker. Karena itu semantik nilai, indeks, `set t[i][j]`, `length`, iterasi, `==`/`!=`, dan format `show` sama dengan array: `[[1.0, 2.0], [3.0, 4.0]]`.
@@ -141,7 +148,7 @@ Operan dan argumen fungsi dievaluasi dari kiri ke kanan. Nilai sebuah deklarasi 
 
 ## 6. Error runtime
 
-`RuntimeError { kind, span }`, dengan `RuntimeErrorKind`: `IntegerOverflow`, `DivisionByZero`, `IndexOutOfBounds`, `StringTooLong`, `StackOverflow`, `UninitializedName`, `OutputFailed`, `Internal`.
+`RuntimeError { kind, span }`, dengan `RuntimeErrorKind`: `IntegerOverflow`, `DivisionByZero`, `IndexOutOfBounds`, `StringTooLong`, `EndOfInput`, `InputFailed`, `InvalidNumber`, `FileError`, `StackOverflow`, `UninitializedName`, `OutputFailed`, `Internal`.
 
 Span menunjuk ke ekspresi yang gagal (seluruh ekspresi biner untuk aritmetika, panggilan fungsi untuk `StackOverflow`).
 
@@ -151,8 +158,11 @@ Span menunjuk ke ekspresi yang gagal (seluruh ekspresi biner untuk aritmetika, p
 melilang::driver::compile(source: &str) -> Result<Program, Vec<Diagnostic>>   // memakai parse_recovering
 melilang::driver::run_source(source: &str, output: &mut (dyn Write + Send)) -> Result<(), RunError>
 melilang::interpreter::run(program: &Program, output: &mut (dyn Write + Send)) -> Result<(), RuntimeError>
+melilang::driver::run_source_with_input(source: &str, input: &mut (dyn BufRead + Send), output: &mut (dyn Write + Send)) -> Result<(), RunError>
+melilang::interpreter::run_with_input(program: &Program, input: &mut (dyn BufRead + Send), output: &mut (dyn Write + Send)) -> Result<(), RuntimeError>
 melilang::diagnostic::render(file: &str, source: &str, diagnostic: &Diagnostic) -> String
 melilang::cli::run_cli(args: &[String], out: &mut (dyn Write + Send), err: &mut dyn Write) -> i32
+melilang::cli::run_cli_with_input(args: &[String], input: &mut (dyn BufRead + Send), out: &mut (dyn Write + Send), err: &mut dyn Write) -> i32   // `meli` memberi stdin
 ```
 
 `RunError` adalah `Compile(Vec<Diagnostic>)` atau `Runtime(Diagnostic)`. Output `show` ditulis ke `output`, sehingga tes dapat menangkapnya tanpa memakai stdout.

@@ -1,0 +1,15 @@
+# Files: write_file(), append_file(), read_file() and file_exists().
+# The file is made in the folder where `meli` is run, and is left there afterwards.
+
+let path be "meli_files_example.txt"
+
+write_file(path, "line one\n")
+append_file(path, "line two\n")
+
+when file_exists(path):
+    let content be read_file(path)
+
+    show f"{path} has {length(content)} characters:"
+    show content
+otherwise:
+    show "the file was not made"

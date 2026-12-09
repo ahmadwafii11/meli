@@ -9,6 +9,10 @@ pub enum RuntimeErrorKind {
     IndexOutOfBounds { index: i32, length: usize },
     StringTooLong { limit: usize }, // A String would grow past the limit.
     StackOverflow { limit: usize },
+    EndOfInput, // `ask` when there is no more input
+    InputFailed { message: String },
+    InvalidNumber { text: String, expected: &'static str }, 
+    FileError { path: String, message: String }, // `read_file`, `write_file` or `append_file` failed
     UninitializedName { name: String }, // A name was used before the statement that defines it has run.
     OutputFailed { message: String },
     Internal { message: &'static str }, // Something the type checker should have rejected. Reaching it means a bug in meli.
@@ -43,6 +47,18 @@ impl fmt::Display for RuntimeErrorKind {
                 f,
                 "too many nested function calls (the limit is {limit}); is a function calling itself forever?"
             ),
+            RuntimeErrorKind::EndOfInput => {
+                write!(f, "`ask` found no more input to read")
+            },
+            RuntimeErrorKind::InputFailed { message } => {
+                write!(f, "could not read input: {message}")
+            },
+            RuntimeErrorKind::InvalidNumber { text, expected } => {
+                write!(f, "cannot read {text:?} as {expected}")
+            },
+            RuntimeErrorKind::FileError { path, message } => {
+                write!(f, "file `{path}`: {message}")
+            },
             RuntimeErrorKind::UninitializedName { name } => {
                 write!(f, "`{name}` is used before the statement that defines it has run")
             }

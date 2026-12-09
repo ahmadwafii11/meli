@@ -1,0 +1,11 @@
+# Input: ask() prints a prompt and reads one line; to_i32() and to_f32() read numbers.
+# Run it with:  meli run examples/input.mlg
+
+let name be ask("What is your name? ")
+let first be to_i32(ask("First whole number: "))
+let second be to_i32(ask("Second whole number: "))
+let price be to_f32(ask("A price: "))
+
+show f"Hello, {name}!"
+show f"{first} + {second} = {first + second}"
+show f"Two of them cost {price * 2.0}"

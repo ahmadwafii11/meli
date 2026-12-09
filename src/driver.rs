@@ -1,4 +1,4 @@
-use std::io::Write;
+use std::io::{BufRead, Write};
 
 use crate::ast::Program;
 use crate::diagnostic::Diagnostic;
@@ -9,10 +9,8 @@ use crate::semantic::check;
 // Why a program did not finish.
 #[derive(Debug, Clone, PartialEq)]
 pub enum RunError {
-    // Found before running: lexical, syntax, name, or type errors.
-    Compile(Vec<Diagnostic>),
-    // Found while running.
-    Runtime(Diagnostic),
+    Compile(Vec<Diagnostic>),  // Found before running: lexical, syntax, name, or type errors.
+    Runtime(Diagnostic), // Found while running.
 }
 
 // Scans, parses, and checks a source text.
@@ -37,9 +35,14 @@ pub fn compile(source: &str) -> Result<Program, Vec<Diagnostic>> {
 
 // Compiles and runs a source text, writing the output of `show` to `output`.
 pub fn run_source(source: &str, output: &mut (dyn Write + Send)) -> Result<(), RunError> {
+    run_source_with_input(source, &mut std::io::empty(), output)
+}
+
+// Like `run_source`, with the lines `ask` reads coming from `input`.
+pub fn run_source_with_input(source: &str, input: &mut (dyn BufRead + Send), output: &mut (dyn Write + Send)) -> Result<(), RunError> {
     let program = compile(source).map_err(RunError::Compile)?;
 
-    interpreter::run(&program, output).map_err(|error| {
+    interpreter::run_with_input(&program, input, output).map_err(|error| {
         RunError::Runtime(Diagnostic::runtime_error(
             error.kind.to_string(),
             error.span,
