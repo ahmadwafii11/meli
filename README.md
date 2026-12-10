@@ -115,7 +115,7 @@ found 1 error in main.mlg
 Perbandingan sintaks dengan Python, JavaScript, Rust, dan Go ada di bagian [MeliLang dibandingkan bahasa lain](#melilang-dibandingkan-bahasa-lain).
 
 Contoh lengkap ada di folder [`examples/`](examples): `hello`, `factorial`, `fizzbuzz`,
-`arrays` (bubble sort), `tensors` (satu lapisan linear), `ml_builtins` (forward pass dengan `relu`, `exp`, `sum`), `strings` (gabung string dan interpolasi), `input` (`ask` dan angka dari pengguna), `files` (baca dan tulis file), `lists` (`List`, `append`, `split`), dan `training` (gradient descent).
+`arrays` (bubble sort), `tensors` (satu lapisan linear), `ml_builtins` (forward pass dengan `relu`, `exp`, `sum`), `strings` (gabung string dan interpolasi), `input` (`ask` dan angka dari pengguna), `files` (baca dan tulis file), `lists` (`List`, `append`, `split`), `options` (`Option`, `Result`, `try_...`), dan `training` (gradient descent).
 
 ## MeliLang dibandingkan bahasa lain
 
@@ -732,6 +732,94 @@ fmt.Println(xs)
 fmt.Println(strings.Join(words, "-"))
 ```
 
+### Option dan Result
+
+`Option[T]` berarti "ada nilai bertipe `T`, atau tidak ada". `Result[T]` berarti "berhasil membawa
+`T`, atau gagal membawa pesan `String`". Dibuat dengan `some(x)`, `none()`, `ok(x)`, dan
+`fail("pesan")`. `none()` dan `fail(...)` tidak punya nilai untuk dijadikan petunjuk tipe, jadi
+tipenya harus diketahui dari anotasi, `set`, `return`, atau argumen fungsi. Isinya dibaca dengan
+`is_some`, `is_none`, `is_ok`, `is_fail`, `unwrap` (error runtime bila kosong atau gagal),
+`unwrap_or`, dan `error_of`. Fungsi `try_to_i32`, `try_to_f32`, `try_ask`, `try_read_file`,
+`try_read_lines`, `try_write_file`, `try_append_file`, dan `try_write_lines` melaporkan kegagalan
+sebagai nilai, bukan menghentikan program. Dengan `first(xs)`, `last(xs)`, dan `pop(xs)`
+list kosong juga tidak menyebabkan error.
+
+**MeliLang**
+```text
+let age: Option[i32] be try_to_i32("42")
+let bad: Option[i32] be try_to_i32("abc")
+
+show age                         # some(42)
+show bad                         # none
+show unwrap_or(bad, 0)           # 0
+
+let file: Result[String] be try_read_file("missing.txt")
+when is_fail(file):
+    show error_of(file)
+```
+
+**Python**
+```python
+def try_int(s):
+    try:
+        return int(s)
+    except ValueError:
+        return None
+
+age = try_int("42")
+bad = try_int("abc")
+print(age)
+print(bad if bad is not None else 0)
+
+try:
+    open("missing.txt").read()
+except OSError as e:
+    print(e)
+```
+
+**JavaScript**
+```javascript
+const age = Number.parseInt("42", 10);
+const bad = Number.parseInt("abc", 10);   // NaN, bukan null
+console.log(age);
+console.log(Number.isNaN(bad) ? 0 : bad);
+
+try {
+  require("fs").readFileSync("missing.txt", "utf8");
+} catch (e) {
+  console.log(e.message);
+}
+```
+
+**Rust**
+```rust
+let age: Option<i32> = "42".parse().ok();
+let bad: Option<i32> = "abc".parse().ok();
+println!("{:?}", age);
+println!("{}", bad.unwrap_or(0));
+
+let file: Result<String, _> = std::fs::read_to_string("missing.txt");
+if let Err(e) = &file {
+    println!("{}", e);
+}
+```
+
+**Go**
+```go
+age, err := strconv.Atoi("42")
+fmt.Println(age, err)
+bad, err := strconv.Atoi("abc")
+if err != nil {
+    bad = 0
+}
+fmt.Println(bad)
+
+_, err = os.ReadFile("missing.txt")
+if err != nil {
+    fmt.Println(err)
+}
+```
+
 ### Input dan file
 
 `ask(prompt)` mencetak prompt, lalu membaca satu baris dari keyboard sebagai `String`.
@@ -865,8 +953,8 @@ eksternal, dan bentuknya baru dicek saat berjalan.
 
 - Literal string atau kurung kurawal di dalam `{...}` pada interpolasi (taruh dulu di variabel), dan perbandingan urutan string (`is less than`).
 - Operasi folder dan hapus file.
-- Tipe `Option` dan `Result`. Sementara itu, kegagalan seperti `to_i32("abc")` atau file yang hilang menghentikan program.
-- Operasi list lain: hapus elemen, urut, cari (`contains`), potong (`slice`). `append` hanya menerima nama variabel, bukan `xs[i]`.
+- Pencocokan pola (`match`), operator perambatan galat (`?`), tipe galat buatan sendiri (`Result[T, E]`), `map`, dan `and_then`. `Option` dan `Result` dibaca lewat fungsi seperti `unwrap_or`.
+- Operasi list lain: hapus di indeks tertentu, urut, cari (`contains`), potong (`slice`). `append` dan `pop` hanya menerima nama variabel, bukan `xs[i]`.
 - Konversi tipe eksplisit antara `i32` dan `f32`.
 - Fungsi sebagai nilai, closure, struct, dan modul bawaan. Baris `use ml` hanya mencatat nama modul.
 
@@ -916,7 +1004,8 @@ CI (GitHub Actions) menjalankan ketiganya, lalu menjalankan semua program di `ex
 | 13 | string: `+`, `text()`, `length()`, interpolasi `f"..."` | selesai |
 | 14 | input (`ask`, `to_i32`, `to_f32`) dan file (`read_file`, `write_file`, `append_file`, `file_exists`) | selesai |
 | 15 | `List[T]`, `[]`, `append`, `split`, `join`, `lines`, `read_lines`, `write_lines` | selesai |
-| 16 | `Option[T]`, `Result[T]`, `some` / `none` / `ok` / `fail`, `unwrap`, `try_...`, `first` / `last`/ `pop` | tahap selanjutnya |
+| 16 | `Option[T]`, `Result[T]`, `some`/`none`/`ok`/`fail`, `unwrap`, `try_...`, `first`/`last`/`pop` | selesai |
+| 17 | `match` / `case` untuk Option dan Result, dengan pemeriksaan kelengkapan | tahap selanjutnya |
 
 ## Lisensi
 

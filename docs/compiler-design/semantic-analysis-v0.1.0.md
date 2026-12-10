@@ -66,7 +66,7 @@ Aturan:
 - `use ml.layers` hanya mencatat nama modul `ml` di scope saat ini. Isi modul tidak diperiksa, karena member access belum ada di v0.1.0.
 - `use ml` yang diulang di scope yang sama tidak menjadi error.
 - `use ml` ketika `ml` sudah dideklarasikan sebagai hal lain adalah `AlreadyDeclared`.
-- Fungsi bawaan adalah `length`, `text`, `zeros`, `ones`, `transpose`, `sum`, `relu`, `exp`, `ask`, `to_i32`, `to_f32`, `read_file`, `write_file`, `append_file`, `file_exists`, `append`, `split`, `join`, `lines`, `read_lines`, dan `write_lines` (lihat 7.1.3). Semuanya berada di scope prelude di luar scope global, sehingga program boleh menyembunyikannya dengan mendeklarasikan nama yang sama. Jumlah argumen diperiksa di sini (`WrongArgumentCount`), kecuali `zeros` dan `ones` yang menerima satu argumen atau lebih dan diperiksa oleh type checker. Memanggil fungsi lain yang tidak didefinisikan di program adalah `UndefinedName`.
+- Fungsi bawaan adalah `length`, `text`, `zeros`, `ones`, `transpose`, `sum`, `relu`, `exp`, `ask`, `to_i32`, `to_f32`, `read_file`, `write_file`, `append_file`, `file_exists`, `append`, `split`, `join`, `lines`, `read_lines`, `write_lines`, `some`, `none`, `ok`, `fail`, `is_some`, `is_none`, `is_ok`, `is_fail`, `unwrap`, `unwrap_or`, `error_of`, `try_to_i32`, `try_to_f32`, `try_ask`, `try_read_file`, `try_read_lines`, `try_write_file`, `try_append_file`, `try_write_lines`, `first`, `last`, dan `pop` (lihat 7.1.3). Semuanya berada di scope prelude di luar scope global, sehingga program boleh menyembunyikannya dengan mendeklarasikan nama yang sama. Jumlah argumen diperiksa di sini (`WrongArgumentCount`), kecuali `zeros` dan `ones` yang menerima satu argumen atau lebih dan diperiksa oleh type checker. Memanggil fungsi lain yang tidak didefinisikan di program adalah `UndefinedName`.
 
 ## 7. Type Checker
 
@@ -81,7 +81,7 @@ melilang::semantic::check_types(program: &Program) -> Result<(), Vec<SemanticErr
 
 `i32`, `f32`, `bool`, `String`, dan `char`. Dua tipe internal: `Unit` (hasil fungsi tanpa `returns`, bukan nilai) dan `Range` (nilai `0..10`). Tipe `Error` dipakai setelah sebuah kesalahan dan cocok dengan tipe apa pun, sehingga satu kesalahan hanya dilaporkan sekali.
 
-Nama tipe peka huruf besar-kecil. Nama lain adalah `UnknownType`. `Array[T, N]` adalah array satu dimensi dengan elemen bertipe `T` dan panjang `N` yang ditulis di tipe (`Array[i32, 3]`). `N` harus literal bulat antara 1 dan `i32::MAX`, dan `T` boleh array lagi (`Array[Array[i32, 3], 2]`). Jumlah argumen yang salah adalah `InvalidTypeArguments`, panjang di luar rentang adalah `InvalidArrayLength`. `Tensor[f32, d1, d2, ...]` dijelaskan di 7.1.2. `List[T]` dijelaskan di 7.1.1c. Tipe generic lain (`Option`, `Result`, dan lainnya) adalah `UnsupportedType`.
+Nama tipe peka huruf besar-kecil. Nama lain adalah `UnknownType`. `Array[T, N]` adalah array satu dimensi dengan elemen bertipe `T` dan panjang `N` yang ditulis di tipe (`Array[i32, 3]`). `N` harus literal bulat antara 1 dan `i32::MAX`, dan `T` boleh array lagi (`Array[Array[i32, 3], 2]`). Jumlah argumen yang salah adalah `InvalidTypeArguments`, panjang di luar rentang adalah `InvalidArrayLength`. `Tensor[f32, d1, d2, ...]` dijelaskan di 7.1.2. `List[T]` dijelaskan di 7.1.1c. `Option[T]` dan `Result[T]` dijelaskan di 7.1.1d. Tipe generic lain adalah `UnsupportedType`.
 
 Kecocokan tipe array bersifat mendalam: elemen dan panjang harus sama. `Array[i32, 3]` tidak cocok dengan `Array[i32, 4]`.
 
@@ -122,6 +122,15 @@ Semua argumennya `String`; tipe lain adalah `ArgumentTypeMismatch`. Jumlah argum
 - `xs[i]`, `set xs[i] to v`, `repeat for each`, `length`, `==`/`!=`, dan `text` bekerja seperti pada array.
 - `append(xs, v)`: pernyataan (hasilnya `nothing`). Argumen pertama harus nama variabel `var` (`AppendTargetNotVariable` untuk ekspresi lain, `AppendToImmutable` untuk `let`, parameter, variabel loop, dan konstanta), harus bertipe `List` (`ExpectedList`), dan `v` harus bertipe elemen (`ArgumentTypeMismatch`). Pemeriksaan `var` dilakukan name resolution, hanya bila `append` masih fungsi bawaan (program boleh menyembunyikannya).
 - `split(String, String) -> List[String]`, `join(List[String], String) -> String`, `lines(String) -> List[String]`, `read_lines(String) -> List[String]`, `write_lines(String, List[String])` (tanpa hasil).
+
+### 7.1.1d. Option dan Result
+
+- `Option[T]` dan `Result[T]` mengambil tepat satu tipe (`InvalidTypeArguments` untuk yang lain, termasuk `Result[T, E]`). Pesan kegagalan `Result` selalu `String`. Keduanya cocok bila tipe isinya cocok, dan tidak saling menggantikan.
+- `some(x)` bertipe `Option[T]` dan `ok(x)` bertipe `Result[T]`, `T` tipe `x`. Di tempat yang tipenya diharapkan, `x` diperiksa terhadap tipe isi (jadi `some([])` bisa). `none()` dan `fail(pesan)` tidak punya petunjuk; bila tipe yang diharapkan tidak diketahui adalah `NeedsKnownType`. Tempat yang memberi tipe sama dengan `[]`: anotasi, `set`, `return`, argumen fungsi, `unwrap_or` kedua, dan sisi lain dari `is equal to`/`is not equal to`. Setelah tipe yang salah (`Type::Error`) tidak ada error tambahan.
+- `is_some`, `is_none` (Option) dan `is_ok`, `is_fail` (Result) menghasilkan `bool`; `error_of(Result)` menghasilkan `String`; `unwrap(x)` dan `unwrap_or(x, default)` menerima Option atau Result dan menghasilkan tipe isinya. Tipe lain adalah `ExpectedKind`.
+- `try_to_i32`, `try_to_f32` (`Option[i32]`/`Option[f32]`), `try_ask` (`Option[String]`), `try_read_file` (`Result[String]`), `try_read_lines` (`Result[List[String]]`), `try_write_file`, `try_append_file`, `try_write_lines` (`Result[bool]`). Argumen sama dengan versi biasanya.
+- `first(xs)`, `last(xs)` dan `pop(xs)` menerima `List[T]` dan menghasilkan `Option[T]` (`ExpectedKind` untuk tipe lain). `pop` mengubah `xs` seperti `append`: argumennya harus nama variabel `var` (`PopTargetNotVariable`, `PopFromImmutable`). `pop` boleh jadi pernyataan.
+- Option dan Result dapat dibandingkan dengan `==`/`!=` bila tipe isinya dapat dibandingkan; tidak punya urutan, tidak bisa diindeks atau diiterasi. `show`/`text` dapat diterapkan.
 
 ### 7.1.2. Tensor
 
@@ -210,6 +219,8 @@ Tipe: `TypeMismatch`, `UnknownType`, `UnsupportedType`, `UnsupportedFeature`, `I
 String: `NotConvertibleToText`.
 
 List: `ExpectedList`, `AppendTargetNotVariable`, `AppendToImmutable`.
+
+Option dan Result: `ExpectedKind`, `NeedsKnownType`, `PopTargetNotVariable`, `PopFromImmutable`.
 
 Array: `InvalidTypeArguments`, `InvalidArrayLength`, `EmptyArrayLiteral`, `InvalidElementType`, `NotIndexable`, `IndexNotInteger`, `ConstantIndexOutOfBounds`, `ExpectedArray`.
 

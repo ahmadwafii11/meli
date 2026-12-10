@@ -40,6 +40,17 @@ pub enum SemanticErrorKind {
     NotConvertibleToText { found: Type }, // `text(x)` or `{x}` in a format string for a value that has no text form (a range).
     EmptyArrayLiteral,
     ExpectedList { found: Type }, // `append(xs, v)` where `xs` is not a List.
+    NotMatchable { found: Type }, // `match` on something than an Option or a Result.
+    PatternTypeMismatch { pattern: &'static str, found: Type }, // `case ok(x)` on an Option, and so on.
+    NonExhaustiveMatch { missing: Vec<&'static str> }, // A `match` that leaves a possibility out.
+    UnreachableCase, // A `case` that can never run: it repeats an earlier one or follows `case _`.
+    ExpectedKind {needs: &'static str, found: Type }, // A built-in that needs an Option, a Result or a List was given something else.
+    NeedsKnownType { function: &'static str, example: &'static str }, // `none()` or `fail(...)` where no Option or Result type is known.
+
+    // `pop(xs)` where `xs` is not the name of a `var`.
+    PopTargetNotVariable,
+    PopFromImmutable { name: String },
+
     AppendTargetNotVariable, // `append(xs, v)` where `xs` is not the name of a `var`.
     AppendToImmutable { name: String },
     InvalidElementType { found: Type }, // An array of ranges, which are not stored.
@@ -114,6 +125,22 @@ impl fmt::Display for SemanticErrorKind {
             SemanticErrorKind::InvalidTensorShapeArguments { function } => write!(f, "`{function}` needs its dimensions written as positive whole numbers, as in `{function}(2, 3)`"),
             SemanticErrorKind::TensorTooLarge { elements, limit } => write!(f, "a tensor made here would have {elements} elements; the limit is {limit}"),
             SemanticErrorKind::ExpectedTensor { found, needs } => write!(f, "expected {needs}, found {found}"),
+            SemanticErrorKind::NotMatchable { found } => write!(f, "cannot match on {found}; `match` works on an Option or a Result"),
+            SemanticErrorKind::PatternTypeMismatch { pattern, found } => write!(f, "the pattern `{pattern}` does not fit {found}"),
+            SemanticErrorKind::NonExhaustiveMatch { missing } => {
+                let list: Vec<String> = missing.iter().map(|m| format!("`case {m}:`")).collect();
+
+                write!(
+                    f,
+                    "this match does not cover every possibility; add {} or `case _:`",
+                    list.join(" and ")
+                )
+            }
+            SemanticErrorKind::UnreachableCase => write!(f, "this case can never run because an earlier case already covers it"),
+            SemanticErrorKind::ExpectedKind { needs, found } => write!(f, "expected {needs}, found {found}"),
+            SemanticErrorKind::NeedsKnownType { function, example } => write!(f, "`{function}` needs a known type; give it one where it is used, as in `{example}`"),
+            SemanticErrorKind::PopTargetNotVariable => write!(f, "`pop` needs the name of a `var` list, as in `pop(xs)`"),
+            SemanticErrorKind::PopFromImmutable { name } => write!(f, "cannot pop from `{name}` because it is not a variable declared with `var`"),
             SemanticErrorKind::ExpectedList { found } => write!(f, "`append` needs a List, found {found}"),
             SemanticErrorKind::AppendTargetNotVariable => write!(f, "`append` needs the name of a `var` list as its first argument, as in `append(xs, 1)`"),
             SemanticErrorKind::AppendToImmutable { name } => write!(f, "cannot append to `{name}` because it is not a variable declared with `var`"),

@@ -9,9 +9,9 @@ pub enum Value {
     String(String),
     Char(char),
     Range { start: i32, end: i32 },
-    // Arrays behave like values: giving an array to another variable copies it.
-    // The copy is delayed until one of them changes (`Rc::make_mut`).
-    Array(Rc<Vec<Value>>),
+    Array(Rc<Vec<Value>>), // Arrays behave like values: giving an array to another variable copies it. The copy is delayed until one of them changes (`Rc::make_mut`).
+    Option(Option<Box<Value>>), // `Option[T]`: `some(x)` or `none()`.
+    Result(Result<Box<Value>, String>), // `Result[T]`: `ok(x), or `fail(message).
     Unit, // The result of a function that returns nothing.
 }
 
@@ -58,6 +58,10 @@ impl fmt::Display for Value {
 
                 write!(f, "[{}]", parts.join(", "))
             }
+            Value::Option(Some(value)) => write!(f, "some({})", format_element(value)),
+            Value::Option(None) => write!(f, "none"),
+            Value::Result(Ok(value)) => write!(f, "ok({})", format_element(value)),
+            Value::Result(Err(message)) => write!(f, "fail({message:?})"),
             Value::Unit => Ok(()),
         }
     }

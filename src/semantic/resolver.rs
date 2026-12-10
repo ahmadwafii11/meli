@@ -6,7 +6,14 @@ use crate::span::{Position, Span};
 
 // Functions that exist in every program. 
 // They live in a scope outside the program's own, so a program may define a name of its own that hides one.
-pub const BUILTIN_FUNCTIONS: [(&str, Arity); 21] = [
+// The built-ins that change the list named by their first argument.
+#[derive(Clone, Copy)]
+enum Mutation {
+    Append,
+    Pop,
+}
+
+pub const BUILTIN_FUNCTIONS: [(&str, Arity); 43] = [
     ("length", Arity::Exactly(1)),
     ("text", Arity::Exactly(1)),
     ("zeros", Arity::Any),
@@ -28,6 +35,28 @@ pub const BUILTIN_FUNCTIONS: [(&str, Arity); 21] = [
     ("lines", Arity::Exactly(1)),
     ("read_lines", Arity::Exactly(1)),
     ("write_lines", Arity::Exactly(2)),
+    ("some", Arity::Exactly(1)),
+    ("none", Arity::Exactly(0)),
+    ("ok", Arity::Exactly(1)),
+    ("fail", Arity::Exactly(1)),
+    ("is_some", Arity::Exactly(1)),
+    ("is_none", Arity::Exactly(1)),
+    ("is_ok", Arity::Exactly(1)),
+    ("is_fail", Arity::Exactly(1)),
+    ("unwrap", Arity::Exactly(1)),
+    ("unwrap_or", Arity::Exactly(2)),
+    ("error_of", Arity::Exactly(1)),
+    ("try_to_i32", Arity::Exactly(1)),
+    ("try_to_f32", Arity::Exactly(1)),
+    ("try_ask", Arity::Exactly(1)),
+    ("try_read_file", Arity::Exactly(1)),
+    ("try_read_lines", Arity::Exactly(1)),
+    ("try_write_file", Arity::Exactly(2)),
+    ("try_append_file", Arity::Exactly(2)),
+    ("try_write_lines", Arity::Exactly(2)),
+    ("first", Arity::Exactly(1)),
+    ("last", Arity::Exactly(1)),
+    ("pop", Arity::Exactly(1)),
 ];
 
 #[derive(Clone, Copy)]
@@ -352,25 +381,41 @@ impl Resolver {
             self.visit_expression(&call.callee);
         }
 
-        // `append(xs, v)` changes `xs`, so `xs` must be the name of a `var`.
-        let appends = matches!(call.callee.as_ref(), Expression::Identifier(callee)
-            if callee.name == "append"
-                && call.arguments.len() == 2
-                && self.scopes.lookup("append").is_some_and(|found| found.symbol.is_builtin()));
+        // `append(xs, v)` and `pop(xs)` change `xs`, so `xs` must be the name of a `var`.
+        let mutation = match call.callee.as_ref() {
+            Expression::Identifier(callee)
+                if self
+                    .scopes
+                    .lookup(&callee.name)
+                    .is_some_and(|found| found.symbol.is_builtin()) =>
+            {
+                match (callee.name.as_str(), call.arguments.len()) {
+                    ("append", 2) => Some(Mutation::Append),
+                    ("pop", 1) => Some(Mutation::Pop),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
 
         for (index, argument) in call.arguments.iter().enumerate() {
-            if appends && index == 0 {
-                self.visit_append_target(argument);
-            } else {
-                self.visit_expression(argument);
+            match mutation {
+                Some(kind) if index == 0 => self.visit_mutated_target(argument, kind),
+                _ => self.visit_expression(argument),
             }
         }
     }
 
-    fn visit_append_target(&mut self, target: &Expression) {
+    fn visit_mutated_target(&mut self, target: &Expression, kind: Mutation) {
         let Expression::Identifier(identifier) = target else {
             self.visit_expression(target);
-            self.error(SemanticErrorKind::AppendTargetNotVariable, target.span());
+            self.error(
+                match kind {
+                    Mutation::Append => SemanticErrorKind::AppendTargetNotVariable,
+                    Mutation::Pop => SemanticErrorKind::PopTargetNotVariable,
+                },
+                target.span(),
+            );
 
             return;
         };
@@ -380,9 +425,12 @@ impl Resolver {
         };
 
         if symbol.kind != (SymbolKind::Variable { mutable: true }) {
+            let name = identifier.name.clone();
+
             self.error(
-                SemanticErrorKind::AppendToImmutable {
-                    name: identifier.name.clone(),
+                match kind {
+                    Mutation::Append => SemanticErrorKind::AppendToImmutable { name },
+                    Mutation::Pop => SemanticErrorKind::PopFromImmutable { name },
                 },
                 identifier.span,
             );

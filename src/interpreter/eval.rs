@@ -3,7 +3,7 @@ use std::io::{BufRead, Read, Write};
 use std::rc::Rc;
 
 use super::error::{RuntimeError, RuntimeErrorKind};
-use super::scope::{Binding, BuiltinFunction, Scope};
+use super::scope::{Binding, BuiltinFunction, Scope, ValueFunction};
 use super::value::Value;
 use super::MAX_CALL_DEPTH;
 
@@ -52,6 +52,33 @@ pub fn run_program(program: &Program, input: &mut dyn BufRead, output: &mut dyn 
         ("write_lines", BuiltinFunction::WriteLines),
     ] {
         prelude.declare(name, Binding::Builtin(builtin));
+    }
+
+    for (name, function) in [
+         ("some", ValueFunction::Present),
+        ("none", ValueFunction::Absent),
+        ("ok", ValueFunction::Success),
+        ("fail", ValueFunction::Failure),
+        ("is_some", ValueFunction::IsSome),
+        ("is_none", ValueFunction::IsNone),
+        ("is_ok", ValueFunction::IsOk),
+        ("is_fail", ValueFunction::IsFail),
+        ("unwrap", ValueFunction::Unwrap),
+        ("unwrap_or", ValueFunction::UnwrapOr),
+        ("error_of", ValueFunction::ErrorOf),
+        ("try_to_i32", ValueFunction::TryToI32),
+        ("try_to_f32", ValueFunction::TryToF32),
+        ("try_ask", ValueFunction::TryAsk),
+        ("try_read_file", ValueFunction::TryReadFile),
+        ("try_read_lines", ValueFunction::TryReadLines),
+        ("try_write_file", ValueFunction::TryWriteFile),
+        ("try_append_file", ValueFunction::TryAppendFile),
+        ("try_write_lines", ValueFunction::TryWriteLines),
+        ("first", ValueFunction::First),
+        ("last", ValueFunction::Last),
+        ("pop", ValueFunction::Pop),
+    ] {
+        prelude.declare(name, Binding::Builtin(BuiltinFunction::Value(function)));
     }
 
     let globals = Scope::new(Some(prelude));
@@ -418,6 +445,9 @@ impl<'o> Interpreter<'o> {
 
         let (definition, defining_scope) = match scope.get(&callee.name) {
             Some(Binding::Function { definition, scope }) => (definition, scope),
+            Some(Binding::Builtin(BuiltinFunction::Value(function))) => {
+                return self.eval_value_function(function, node, scope);
+            }
             Some(Binding::Builtin(BuiltinFunction::Length)) => {
                 return self.eval_length(node, scope);
             }
@@ -545,6 +575,119 @@ impl<'o> Interpreter<'o> {
             }
             (BuiltinFunction::Exp, [value]) => map_tensor(value, &f32::exp).ok_or_else(bad),
             _ => Err(bad()),
+        }
+    }
+
+    // `some`, `none`, `ok`, `fail`, `unwrap`, the `try_...` functions, `first`, `last` and `pop`.
+    fn eval_value_function<'a>(
+        &mut self,
+        function: ValueFunction,
+        node: &'a FunctionCall,
+        scope: &Rc<Scope<'a>>,
+    ) -> Result<Value> {
+        use ValueFunction::*;
+
+        let span = node.span;
+
+        // The `try_...` functions run the plain function and turn a failure into a value.
+        let (plain, io) = match function {
+            TryToI32 => (BuiltinFunction::ToI32, true),
+            TryToF32 => (BuiltinFunction::ToF32, true),
+            TryAsk => (BuiltinFunction::Ask, true),
+            TryReadFile => (BuiltinFunction::ReadFile, true),
+            TryWriteFile => (BuiltinFunction::WriteFile, true),
+            TryAppendFile => (BuiltinFunction::AppendFile, true),
+            TryReadLines => (BuiltinFunction::ReadLines, false),
+            TryWriteLines => (BuiltinFunction::WriteLines, false),
+            _ => (BuiltinFunction::Length, false),
+        };
+
+        if matches!(
+            function,
+            TryToI32
+                | TryToF32
+                | TryAsk
+                | TryReadFile
+                | TryWriteFile
+                | TryAppendFile
+                | TryReadLines
+                | TryWriteLines
+        ) {
+            let outcome = if io {
+                self.eval_io_builtin(plain, node, scope)
+            } else {
+                self.eval_list_builtin(plain, node, scope)
+            };
+            let gives_option = matches!(function, TryToI32 | TryToF32 | TryAsk);
+
+            return match outcome {
+                Ok(Value::Unit) => Ok(Value::Result(Ok(Box::new(Value::Bool(true))))),
+                Ok(value) if gives_option => Ok(Value::Option(Some(Box::new(value)))),
+                Ok(value) => Ok(Value::Result(Ok(Box::new(value)))),
+                Err(problem) if is_recoverable(&problem.kind) => {
+                    if gives_option {
+                        Ok(Value::Option(None))
+                    } else {
+                        Ok(Value::Result(Err(problem.kind.to_string())))
+                    }
+                }
+                Err(problem) => Err(problem),
+            };
+        }
+
+        if function == Pop {
+            let [Expression::Identifier(target)] = &node.arguments[..] else {
+                return Err(internal("`pop` needs a variable", span));
+            };
+
+            return match scope.update(&target.name, pop_element) {
+                Some(Some(value)) => Ok(Value::Option(value.map(Box::new))),
+                _ => Err(internal("`pop` on something that is not a list", span)),
+            };
+        }
+
+        let mut arguments = Vec::with_capacity(node.arguments.len());
+
+        for argument in &node.arguments {
+            arguments.push(self.eval(argument, scope)?);
+        }
+
+        let failed = |message: String| error(RuntimeErrorKind::UnwrapFailed { message }, span);
+
+        match (function, arguments.as_slice()) {
+            (Present, [value]) => Ok(Value::Option(Some(Box::new(value.clone())))),
+            (Absent, []) => Ok(Value::Option(None)),
+            (Success, [value]) => Ok(Value::Result(Ok(Box::new(value.clone())))),
+            (Failure, [Value::String(message)]) => Ok(Value::Result(Err(message.clone()))),
+            (IsSome, [Value::Option(inner)]) => Ok(Value::Bool(inner.is_some())),
+            (IsNone, [Value::Option(inner)]) => Ok(Value::Bool(inner.is_none())),
+            (IsOk, [Value::Result(inner)]) => Ok(Value::Bool(inner.is_ok())),
+            (IsFail, [Value::Result(inner)]) => Ok(Value::Bool(inner.is_err())),
+            (Unwrap, [Value::Option(inner)]) => match inner {
+                Some(value) => Ok((**value).clone()),
+                None => Err(failed("the Option is `none`".to_string())),
+            },
+            (Unwrap, [Value::Result(inner)]) => match inner {
+                Ok(value) => Ok((**value).clone()),
+                Err(message) => Err(failed(message.clone())),
+            },
+            (UnwrapOr, [Value::Option(inner), default]) => Ok(match inner {
+                Some(value) => (**value).clone(),
+                None => default.clone(),
+            }),
+            (UnwrapOr, [Value::Result(inner), default]) => Ok(match inner {
+                Ok(value) => (**value).clone(),
+                Err(_) => default.clone(),
+            }),
+            (ErrorOf, [Value::Result(inner)]) => match inner {
+                Err(message) => Ok(Value::String(message.clone())),
+                Ok(_) => Err(failed("`error_of` was given an `ok` Result".to_string())),
+            },
+            (First, [Value::Array(items)]) => {
+                Ok(Value::Option(items.first().cloned().map(Box::new)))
+            }
+            (Last, [Value::Array(items)]) => Ok(Value::Option(items.last().cloned().map(Box::new))),
+            _ => Err(internal("invalid arguments for a built-in function", span)),
         }
     }
 
@@ -783,6 +926,32 @@ impl<'o> Interpreter<'o> {
 
 pub const MAX_STRING_BYTES: usize = 16 * 1024 * 1024; // The most bytes a String may have; this keeps a loop that doubles a string from using all the memory.
 
+// Failures that a `try_...` function turns into `none` or `fail(...)`.
+fn is_recoverable(kind: &RuntimeErrorKind) -> bool {
+    matches!(
+        kind,
+        RuntimeErrorKind::FileError { .. }
+            | RuntimeErrorKind::StringTooLong { .. }
+            | RuntimeErrorKind::ListTooLong { .. }
+            | RuntimeErrorKind::InvalidNumber { .. }
+            | RuntimeErrorKind::EndOfInput
+    )
+}
+
+// Removes the last element of the list in `slot`. 
+// None when `slot` is not a list.
+fn pop_element(slot: &mut Value) -> Option<Option<Value>> {
+    let Value::Array(items) = slot else {
+        return None;
+    };
+
+    if items.is_empty() {
+        return Some(None);
+    }
+
+    Some(Rc::make_mut(items).pop())
+}
+
 pub const MAX_LIST_ELEMENTS: usize = 10_000_000; // The most elements one List may hold.
 
 // Adds `value` to the end of the list stored in `slot`. Err when the list is full.
@@ -854,7 +1023,8 @@ fn read_text_file(path: &str, span: Span) -> Result<String> {
 }
 
 fn invalid_number(text: &str, expected: &'static str, span: Span) -> RuntimeError {
-    let shown: String = text.trim().chars().take(40).collect(); // A long text is cut so the message stays on one line.
+    // A long text is cut so the message stays on one line.
+    let shown: String = text.trim().chars().take(40).collect();
 
     error(
         RuntimeErrorKind::InvalidNumber {
@@ -958,12 +1128,19 @@ fn binary_operation(
             _ => tensor_operation(operator, &left, &right, span),
         },
         Equal | NotEqual | Greater | Less | GreaterEqual | LessEqual => {
-            // Arrays are compared element by element, but only for equality.
-            if let (Value::Array(a), Value::Array(b)) = (&left, &right) {
+            // Arrays, Options and Results are compared by content, but only for equality.
+            let same_kind = matches!(
+                (&left, &right),
+                (Value::Array(_), Value::Array(_))
+                    | (Value::Option(_), Value::Option(_))
+                    | (Value::Result(_), Value::Result(_))
+            );
+
+            if same_kind {
                 return match operator {
-                    Equal => Ok(Value::Bool(a == b)),
-                    NotEqual => Ok(Value::Bool(a != b)),
-                    _ => Err(internal("arrays have no order", span)),
+                    Equal => Ok(Value::Bool(left == right)),
+                    NotEqual => Ok(Value::Bool(left != right)),
+                    _ => Err(internal("this type has no order", span)),
                 };
             }
 

@@ -50,6 +50,10 @@ pub fn check_types(program: &Program) -> Result<(), Vec<SemanticError>> {
         checker.declare(name, Entry::Builtin(builtin));
     }
 
+    for (name, function) in VALUE_FUNCTIONS {
+        checker.declare(name, Entry::Builtin(Builtin::Value(function)));
+    }
+
     checker.scopes.push(false);
     checker.check_statements(&program.statements);
     checker.scopes.pop();
@@ -66,8 +70,78 @@ pub fn check_types(program: &Program) -> Result<(), Vec<SemanticError>> {
     }
 }
 
+// The built-ins that work with Option, Result and List values.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ValueFunction {
+    Present,
+    Absent,
+    Success,
+    Failure,
+    IsSome,
+    IsNone,
+    IsOk,
+    IsFail,
+    Unwrap,
+    UnwrapOr,
+    ErrorOf,
+    TryToI32,
+    TryToF32,
+    TryAsk,
+    TryReadFile,
+    TryReadLines,
+    TryWriteFile,
+    TryAppendFile,
+    TryWriteLines,
+    First,
+    Last,
+    Pop,
+}
+
+const VALUE_FUNCTIONS: [(&str, ValueFunction); 22] = [
+    ("some", ValueFunction::Present),
+    ("none", ValueFunction::Absent),
+    ("ok", ValueFunction::Success),
+    ("fail", ValueFunction::Failure),
+    ("is_some", ValueFunction::IsSome),
+    ("is_none", ValueFunction::IsNone),
+    ("is_ok", ValueFunction::IsOk),
+    ("is_fail", ValueFunction::IsFail),
+    ("unwrap", ValueFunction::Unwrap),
+    ("unwrap_or", ValueFunction::UnwrapOr),
+    ("error_of", ValueFunction::ErrorOf),
+    ("try_to_i32", ValueFunction::TryToI32),
+    ("try_to_f32", ValueFunction::TryToF32),
+    ("try_ask", ValueFunction::TryAsk),
+    ("try_read_file", ValueFunction::TryReadFile),
+    ("try_read_lines", ValueFunction::TryReadLines),
+    ("try_write_file", ValueFunction::TryWriteFile),
+    ("try_append_file", ValueFunction::TryAppendFile),
+    ("try_write_lines", ValueFunction::TryWriteLines),
+    ("first", ValueFunction::First),
+    ("last", ValueFunction::Last),
+    ("pop", ValueFunction::Pop),
+];
+
+impl ValueFunction {
+    // The two that cannot find their type from their arguments.
+    fn name(self) -> &'static str {
+        match self {
+            ValueFunction::Failure => "fail(...)",
+            _ => "none()",
+        }
+    }
+
+    fn example(self) -> &'static str {
+        match self {
+            ValueFunction::Failure => "let r: Result[i32] be fail(\"message\")",
+            _ => "let x: Option[i32] be none()",
+        }
+    }
+}
+
 #[derive(Clone)]
 enum Builtin {
+    Value(ValueFunction), // `some`, `none`, `ok`, `fail`, `unwrap`, `try_to_i32`, `first`, `pop` and the like.
     Length, // `length(xs)`: the number of elements of an array or the first dimension of a tensor.
     Text, // `text(x)`: the text `show` would print for x, as a String.
     Zeros, // `zeros(2, 3)` and `ones(2, 3)`: a tensor of that shape. The dimensions must be written as integers so that the shape is known before the program runs.
@@ -163,6 +237,12 @@ impl Checker {
             TypeExpression::Generic(generic) if generic.name == "Array" => {
                 self.resolve_array_type(generic)
             }
+            TypeExpression::Generic(generic) if generic.name == "Option" => {
+                self.resolve_wrapper_type(generic)
+            }
+            TypeExpression::Generic(generic) if generic.name == "Result" => {
+                self.resolve_wrapper_type(generic)
+            }
             TypeExpression::Generic(generic) if generic.name == "List" => {
                 self.resolve_list_type(generic)
             }
@@ -205,6 +285,33 @@ impl Checker {
         }
 
         Type::Array(Box::new(element), *length)
+    }
+
+    // `Option[T]` and `Result[T]`
+    fn resolve_wrapper_type(&mut self, generic: &GenericType) -> Type {
+        let [TypeArgument::Type(inner)] = &generic.arguments[..] else {
+            self.error(
+                SemanticErrorKind::InvalidTypeArguments {
+                    name: generic.name.clone(),
+                    expected: if generic.name == "Option" {
+                        "one type, as in `Option[i32]`"
+                    } else {
+                        "one type, as in `Result[i32]` (a failure always carries a String message)"
+                    },
+                },
+                generic.span,
+            );
+
+            return Type::Error;
+        };
+
+        let inner = Box::new(self.resolve_type(inner));
+
+        if generic.name == "Option" {
+            Type::Option(inner)
+        } else {
+            Type::Result(inner)
+        }
     }
 
     // `List[T]`
@@ -479,6 +586,11 @@ impl Checker {
     // Checks an expression that must have the type `expected`. 
     // The only difference from `value_type` is that a nested literal such as `[[1.0, 2.0], [3.0, 4.0]]` can become a tensor when a tensor is expected.
     fn check_against(&mut self, expression: &Expression, expected: &Type) -> Type {
+        // `none()`, `fail(...)`, `some(...)` and `ok(...)` take their type from here.
+        if let Some(found) = self.check_constructor(expression, expected) {
+            return found;
+        }
+
         // After a bad type, `[]` is not reported again.
         if let (Type::Error, Expression::Array(node)) = (expected, expression) {
             if node.elements.is_empty() {
@@ -760,14 +872,14 @@ impl Checker {
     fn check_binary(&mut self, node: &BinaryExpression) -> Type {
         use BinaryOperator::*;
 
-        // `xs is equal to [1, 2]`: a literal next to a list is read as a list.
+        // `xs is equal to [1, 2]` or `o is equal to none()`: the other side gives the type.
         let comparing = matches!(node.operator, Equal | NotEqual);
-        let (left, right) = if comparing && matches!(*node.right, Expression::Array(_)) {
+        let (left, right) = if comparing && self.needs_context(&node.right) {
             let left = self.value_type(&node.left);
             let right = self.check_against(&node.right, &left);
 
             (left, right)
-        } else if comparing && matches!(*node.left, Expression::Array(_)) {
+        } else if comparing && self.needs_context(&node.left) {
             let right = self.value_type(&node.right);
             let left = self.check_against(&node.left, &right);
 
@@ -1016,6 +1128,7 @@ impl Checker {
                     Type::F32
                 }
             },
+            Builtin::Value(function) => self.check_value_function(function, call),
             Builtin::Append => self.check_append_call(call),
             Builtin::Split => self.check_signature(
                 "split",
@@ -1067,6 +1180,227 @@ impl Checker {
                     Type::Error
                 }
             },
+        }
+    }
+
+    // The checker's side of `some`, `none`, `ok`, `fail`, `unwrap`, the `try_...` functions and the other built-ins that work with Option, Result and List.
+    fn check_value_function(&mut self, function: ValueFunction, call: &FunctionCall) -> Type {
+        use ValueFunction::*;
+
+        let string = || Type::String;
+        let lines = || Type::List(Box::new(Type::String));
+        let option = |inner: Type| Type::Option(Box::new(inner));
+        let result = |inner: Type| Type::Result(Box::new(inner));
+
+        match function {
+            Present => {
+                let found = self.single_argument(call);
+
+                option(found)
+            }
+            Success => {
+                let found = self.single_argument(call);
+
+                result(found)
+            }
+            // These two have no value to take their type from.
+            Absent | Failure => {
+                for argument in &call.arguments {
+                    let found = self.value_type(argument);
+
+                    if !Type::String.matches(&found) {
+                        self.error(
+                            SemanticErrorKind::ArgumentTypeMismatch {
+                                function: "fail".to_string(),
+                                position: 1,
+                                expected: Type::String,
+                                found,
+                            },
+                            argument.span(),
+                        );
+                    }
+                }
+
+                self.error(
+                    SemanticErrorKind::NeedsKnownType {
+                        function: function.name(),
+                        example: function.example(),
+                    },
+                    call.span,
+                );
+
+                Type::Error
+            }
+            IsSome | IsNone => {
+                self.check_kind(call, "an Option", |ty| matches!(ty, Type::Option(_)));
+
+                Type::Bool
+            }
+            IsOk | IsFail => {
+                self.check_kind(call, "a Result", |ty| matches!(ty, Type::Result(_)));
+
+                Type::Bool
+            }
+            ErrorOf => {
+                self.check_kind(call, "a Result", |ty| matches!(ty, Type::Result(_)));
+
+                string()
+            }
+            Unwrap => self.check_unwrap(call, false),
+            UnwrapOr => self.check_unwrap(call, true),
+            TryToI32 => self.check_signature("try_to_i32", call, &[string()], option(Type::I32)),
+            TryToF32 => self.check_signature("try_to_f32", call, &[string()], option(Type::F32)),
+            TryAsk => self.check_signature("try_ask", call, &[string()], option(string())),
+            TryReadFile => {
+                self.check_signature("try_read_file", call, &[string()], result(string()))
+            }
+            TryReadLines => {
+                self.check_signature("try_read_lines", call, &[string()], result(lines()))
+            }
+            TryWriteFile => self.check_signature(
+                "try_write_file",
+                call,
+                &[string(), string()],
+                result(Type::Bool),
+            ),
+            TryAppendFile => self.check_signature(
+                "try_append_file",
+                call,
+                &[string(), string()],
+                result(Type::Bool),
+            ),
+            TryWriteLines => self.check_signature(
+                "try_write_lines",
+                call,
+                &[string(), lines()],
+                result(Type::Bool),
+            ),
+            First | Last | Pop => {
+                let found = self.single_argument(call);
+
+                match found {
+                    Type::List(element) => option(*element),
+                    Type::Error => Type::Error,
+                    found => {
+                        self.error(
+                            SemanticErrorKind::ExpectedKind {
+                                needs: "a List",
+                                found,
+                            },
+                            call.span,
+                        );
+
+                        Type::Error
+                    }
+                }
+            }
+        }
+    }
+
+    // The only argument must be of the kind `accepts` allows.
+    fn check_kind(&mut self, call: &FunctionCall, needs: &'static str, accepts: fn(&Type) -> bool) {
+        let found = self.single_argument(call);
+
+        if !found.is_error() && !accepts(&found) {
+            self.error(
+                SemanticErrorKind::ExpectedKind { needs, found },
+                call.arguments[0].span(),
+            );
+        }
+    }
+
+    // `unwrap(x)` and `unwrap_or(x, default)` for an Option or a Result.
+    fn check_unwrap(&mut self, call: &FunctionCall, with_default: bool) -> Type {
+        let found = self.value_type(&call.arguments[0]);
+
+        let inner = match found {
+            Type::Option(inner) | Type::Result(inner) => *inner,
+            Type::Error => Type::Error,
+            found => {
+                self.error(
+                    SemanticErrorKind::ExpectedKind {
+                        needs: "an Option or a Result",
+                        found,
+                    },
+                    call.arguments[0].span(),
+                );
+
+                Type::Error
+            }
+        };
+
+        if with_default {
+            let default = &call.arguments[1];
+            let found = self.check_against(default, &inner);
+
+            if !inner.matches(&found) {
+                self.error(
+                    SemanticErrorKind::ArgumentTypeMismatch {
+                        function: "unwrap_or".to_string(),
+                        position: 2,
+                        expected: inner.clone(),
+                        found,
+                    },
+                    default.span(),
+                );
+            }
+        }
+
+        inner
+    }
+
+    // The built-in a call names, if the name was not hidden by the program.
+    fn value_function_of(&self, call: &FunctionCall) -> Option<ValueFunction> {
+        let Expression::Identifier(callee) = call.callee.as_ref() else {
+            return None;
+        };
+
+        match self.scopes.lookup(&callee.name)?.symbol {
+            Entry::Builtin(Builtin::Value(function)) => Some(function),
+            _ => None,
+        }
+    }
+
+    // `none()`, `fail(...)`, `some(...)` and `ok(...)` where an Option or a Result is expected. 
+    // Returns None when `expression` is not one of those.
+    fn check_constructor(&mut self, expression: &Expression, expected: &Type) -> Option<Type> {
+        let Expression::Call(call) = expression else {
+            return None;
+        };
+        let function = self.value_function_of(call)?;
+
+        match (function, expected, &call.arguments[..]) {
+            (ValueFunction::Absent, Type::Option(_), []) => Some(expected.clone()),
+            (ValueFunction::Failure, Type::Result(_), [message]) => {
+                let found = self.value_type(message);
+
+                self.expect(&Type::String, &found, message.span());
+
+                Some(expected.clone())
+            }
+            (ValueFunction::Present, Type::Option(inner), [value])
+            | (ValueFunction::Success, Type::Result(inner), [value]) => {
+                let found = self.check_against(value, inner);
+
+                self.expect(inner, &found, value.span());
+
+                Some(expected.clone())
+            }
+            // After an earlier error, say nothing more about the constructor.
+            (ValueFunction::Absent | ValueFunction::Failure, Type::Error, _) => Some(Type::Error),
+            _ => None,
+        }
+    }
+
+    // Whether the type of an expression comes from where it is used (`[]`, `none()`, `fail(...)`).
+    fn needs_context(&self, expression: &Expression) -> bool {
+        match expression {
+            Expression::Array(_) => true,
+            Expression::Call(call) => matches!(
+                self.value_function_of(call),
+                Some(ValueFunction::Absent | ValueFunction::Failure)
+            ),
+            _ => false,
         }
     }
 

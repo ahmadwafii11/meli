@@ -281,6 +281,7 @@ fn test_examples_pass_check_and_run() {
         "ml_builtins.mlg",
         "strings.mlg",
         "lists.mlg",
+        "options.mlg",
     ] {
         let path = example(name);
 
@@ -420,4 +421,37 @@ fn test_a_missing_file_stops_the_program_with_exit_code_2() {
 
     assert_eq!(code(&output), 2);
     assert!(stderr(&output).contains("file `no_such_file.txt`: "));
+}
+
+#[test]
+fn test_the_options_example_reads_numbers_until_a_bad_line() {
+    let output = meli_run_with_input(&example("options.mlg"), "10\n20\n\n", None);
+
+    assert_eq!(code(&output), 0, "{}", stderr(&output));
+
+    let text = stdout(&output);
+
+    assert!(text.starts_with("some(4)\nnone\n-1\nrejected: an age cannot be negative\n"));
+    assert!(text.contains("total: 30\n"));
+    assert!(text.ends_with("could not read the file\nc\nb\na\n"));
+}
+
+#[test]
+fn test_the_options_example_without_input_totals_zero() {
+    let output = meli_run_with_input(&example("options.mlg"), "", None);
+
+    assert_eq!(code(&output), 0, "{}", stderr(&output));
+    assert!(stdout(&output).contains("total: 0\n"));
+}
+
+#[test]
+fn test_unwrap_of_nothing_exits_with_code_2() {
+    let path = program(
+        "unwrap_none.mlg",
+        "let a: Option[i32] be none()\nshow unwrap(a)\n",
+    );
+    let output = meli(&["run", &path]);
+
+    assert_eq!(code(&output), 2);
+    assert!(stderr(&output).contains("runtime error: `unwrap` failed: the Option is `none`"));
 }

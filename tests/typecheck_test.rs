@@ -101,17 +101,7 @@ fn test_unknown_type_name() {
 }
 
 #[test]
-fn test_other_generic_types_are_not_supported_yet() {
-    assert_eq!(
-        kinds("let x: Result[i32, 3] be 1\n"),
-        vec![SemanticErrorKind::UnsupportedType {
-            name: "Result".to_string()
-        }]
-    );
-    assert!(matches!(
-        kinds("define function f(x: Option[f32]):\n    show 1\n")[..],
-        [SemanticErrorKind::UnsupportedType { .. }]
-    ));
+fn test_unknown_generic_types_are_not_supported() {
     assert!(matches!(
         kinds("let x: Set[i32] be 1\n")[..],
         [SemanticErrorKind::UnsupportedType { .. }]

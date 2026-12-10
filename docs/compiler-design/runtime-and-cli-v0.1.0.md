@@ -114,7 +114,7 @@ Operan dan argumen fungsi dievaluasi dari kiri ke kanan. Nilai sebuah deklarasi 
 ### 5.7. Keterbatasan yang diketahui
 
 - **Konstanta atau fungsi dipakai sebelum didefinisikan saat berjalan.** Fungsi dapat dipanggil sebelum definisinya, tetapi konstanta `define` baru ada setelah barisnya berjalan. Memanggil fungsi yang memakai konstanta sebelum baris `define` konstanta itu dieksekusi menghasilkan `UninitializedName`. Name resolution tidak mendeteksinya karena memeriksa teks, bukan urutan eksekusi.
-- Belum ada operasi folder atau penghapusan file. Fungsi bawaan: `length`, `text`, `ask`, `to_i32`, `to_f32`, `read_file`, `write_file`, `append_file`, `file_exists`, `append`, `split`, `join`, `lines`, `read_lines`, `write_lines`, `zeros`, `ones`, `transpose`, `sum`, `relu`, `exp`.
+- Belum ada operasi folder atau penghapusan file. Fungsi bawaan: `length`, `text`, `ask`, `to_i32`, `to_f32`, `read_file`, `write_file`, `append_file`, `file_exists`, `append`, `split`, `join`, `lines`, `read_lines`, `write_lines`, `some`, `none`, `ok`, `fail`, `is_some`, `is_none`, `is_ok`, `is_fail`, `unwrap`, `unwrap_or`, `error_of`, `try_...`, `first`, `last`, `pop`, `zeros`, `ones`, `transpose`, `sum`, `relu`, `exp`.
 
 ### 5.8. Array
 
@@ -131,6 +131,14 @@ Operan dan argumen fungsi dievaluasi dari kiri ke kanan. Nilai sebuah deklarasi 
 - **`split(s, sep)`** memecah di setiap kemunculan `sep` (`split("", ",")` memberi `[""]`); `sep` kosong adalah `EmptySeparator`. **`lines(s)`** memakai `str::lines`: memecah di `\n`, membuang `\r` sebelum `\n`, tidak menambah elemen kosong setelah baris baru terakhir, dan teks kosong memberi list kosong. Hasil melebihi batas elemen adalah `ListTooLong`.
 - **`join(list, sep)`** menggabung; hasil dibatasi 16 MB (`StringTooLong`).
 - **`read_lines(path)`** sama dengan `lines(read_file(path))` (batas 16 MB). **`write_lines(path, list)`** menulis tiap elemen diikuti `\n`, menimpa file; list kosong menghasilkan file kosong.
+
+### 5.8d. Option dan Result
+
+- Dua varian `Value`: `Option(Option<Box<Value>>)` dan `Result(Result<Box<Value>, String>)`. Semantik nilai; `==`/`!=` membandingkan isi.
+- `show` dan `text`: `some(5)`, `none`, `ok(3)`, `fail("pesan")`. Isi memakai format elemen (string dan char diberi tanda kutip); `fail` menampilkan pesan dengan escape.
+- `unwrap` pada `none` atau `fail` adalah `UnwrapFailed` (pesan `fail` ikut ditampilkan); `error_of` pada `ok` juga `UnwrapFailed`. `unwrap_or` mengevaluasi default lebih dulu (tidak malas).
+- Fungsi `try_...` menjalankan fungsi biasanya dan mengubah galat yang dapat dipulihkan (`FileError`, `StringTooLong`, `ListTooLong`, `InvalidNumber`, `EndOfInput`) menjadi `none` atau `fail(<teks galat yang sama>)`. Galat lain, misalnya pembagian dengan nol di dalam argumen, tetap menghentikan program. `try_write_file`, `try_append_file`, dan `try_write_lines` menghasilkan `ok(true)`.
+- `first` dan `last` membaca elemen; `pop` membuang elemen terakhir di tempat (`Scope::update`, tanpa menyalin bila tidak ada salinan lain) dan mengembalikannya sebagai Option.
 
 ### 5.8a. String
 
@@ -156,7 +164,7 @@ Operan dan argumen fungsi dievaluasi dari kiri ke kanan. Nilai sebuah deklarasi 
 
 ## 6. Error runtime
 
-`RuntimeError { kind, span }`, dengan `RuntimeErrorKind`: `IntegerOverflow`, `DivisionByZero`, `IndexOutOfBounds`, `StringTooLong`, `ListTooLong`, `EmptySeparator`, `EndOfInput`, `InputFailed`, `InvalidNumber`, `FileError`, `StackOverflow`, `UninitializedName`, `OutputFailed`, `Internal`.
+`RuntimeError { kind, span }`, dengan `RuntimeErrorKind`: `IntegerOverflow`, `DivisionByZero`, `IndexOutOfBounds`, `StringTooLong`, `ListTooLong`, `EmptySeparator`, `UnwrapFailed`, `EndOfInput`, `InputFailed`, `InvalidNumber`, `FileError`, `StackOverflow`, `UninitializedName`, `OutputFailed`, `Internal`.
 
 Span menunjuk ke ekspresi yang gagal (seluruh ekspresi biner untuk aritmetika, panggilan fungsi untuk `StackOverflow`).
 

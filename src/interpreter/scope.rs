@@ -43,6 +43,34 @@ pub enum BuiltinFunction {
     Lines,
     ReadLines, 
     WriteLines,
+    Value(ValueFunction),
+}
+
+// The built-ins that work with Option, Result and List values.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ValueFunction {
+    Present,
+    Absent,
+    Success,
+    Failure,
+    IsSome,
+    IsNone,
+    IsOk,
+    IsFail,
+    Unwrap,
+    UnwrapOr,
+    ErrorOf,
+    TryToI32,
+    TryToF32,
+    TryAsk,
+    TryReadFile,
+    TryReadLines,
+    TryWriteFile,
+    TryAppendFile,
+    TryWriteLines,
+    First,
+    Last,
+    Pop,
 }
 
 // A run-time scope. 
