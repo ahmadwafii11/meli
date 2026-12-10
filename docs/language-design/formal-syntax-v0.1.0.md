@@ -125,6 +125,7 @@ statement =
     | assignment_statement
     | function_definition
     | conditional_statement
+    | match_statement
     | for_statement
     | while_statement
     | return_statement
@@ -318,6 +319,29 @@ when accuracy is at least 0.90:
 Parser membentuk `Block` yang berisi dua `ShowStatement`.
 
 Block kosong belum didukung pada v0.1.0.
+
+### 4.6a. Match Statement
+
+```ebnf
+match_statement =
+    Match, expression, Colon, Newline, Indent,
+    case_clause, { case_clause },
+    Dedent ;
+
+case_clause =
+    Case, pattern, Colon, block ;
+
+pattern =
+      Identifier "some" , LeftParen, binding, RightParen
+    | Identifier "none"
+    | Identifier "ok"   , LeftParen, binding, RightParen
+    | Identifier "fail" , LeftParen, binding, RightParen
+    | Identifier "_" ;
+
+binding = Identifier ;   (* "_" berarti tidak mengikat nama *)
+```
+
+`some`, `none`, `ok`, `fail`, dan `_` dikenali sebagai Identifier di posisi pola, bukan keyword baru. `Case` di luar `match` adalah `InvalidConditionalStructure`; pola lain adalah `InvalidPattern`; `match` tanpa `case` adalah `EmptyMatch`.
 
 ### 4.7. Conditional Statement
 

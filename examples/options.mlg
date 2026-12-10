@@ -15,47 +15,51 @@ show half(8)
 show half(7)
 show unwrap_or(half(7), -1)
 
-let checked: Result[i32] be check_age(-50)
-when is_fail(checked):
-    show f"rejected: {error_of(checked)}"
+match check_age(-3):
+    case ok(age):
+        show f"accepted: {age}"
+    case fail(message):
+        show f"rejected: {message}"
 
 # try_to_i32 gives none instead of stopping the program.
 var total be 0
 var running be true
 
 repeat while running:
-    let line be try_ask("number (empty line or end of input to stop): ")
-
-    when is_none(line):
-        set running to false
-    otherwise:
-        let number be try_to_i32(unwrap(line))
-
-        when is_some(number):
-            set total to total + unwrap(number)
-        otherwise:
+    match try_ask("number (empty line or end of input to stop): "):
+        case some(line):
+            match try_to_i32(line):
+                case some(number):
+                    set total to total + number
+                case none:
+                    set running to false
+        case none:
             set running to false
 
 show f"total: {total}"
 
 # A file that may not exist.
-let content_not_exist be try_read_file("meli_no_such_file.txt")
+match try_read_file("meli_no_such_file.txt"):
+    case ok(content):
+        show content
+    case fail(_):
+        show "could not read the file"
 
-when is_ok(content_not_exist):
-    show unwrap(content_not_exist)
-otherwise:
-    show "could not read the file"
-
-# A file that exist.
-let content_exist be try_read_file("notes.txt")
-
-when is_ok(content_exist):
-    show unwrap(content_exist)
-otherwise:
-    show "could not read the file"
+# A file that may exist.
+match try_read_file("notes.txt"):
+    case ok(content):
+        show content
+    case fail(_):
+        show "could not read the file"
 
 # A stack: pop gives none when the list is empty.
-var stack: List[String] be ["a", "b", "c", "d", "e", "h", "t"]
+var stack: List[String] be ["a", "b", "c", "d", "l", "v", "x"]
 
-repeat while is_some(last(stack)):
-    show unwrap(pop(stack))
+var more be true
+
+repeat while more:
+    match pop(stack):
+        case some(item):
+            show item
+        case none:
+            set more to false

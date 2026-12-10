@@ -7,50 +7,25 @@ use crate::span::Span;
 pub enum ParseErrorKind {
     // A lexical error found while scanning the source.
     Lexical(LexerError),
-    UnexpectedToken {
-        found: String,
-        expected: String,
-    },
+    UnexpectedToken { found: String, expected: String },
     UnexpectedIndent,
-    MissingExpression {
-        found: String,
-    },
-    MissingColon {
-        found: String,
-    },
-    MissingBlock {
-        found: String,
-    },
-    MissingNewline {
-        found: String,
-    },
-    MissingClosingDelimiter {
-        expected: &'static str,
-        found: String,
-    },
-    InvalidOperatorSequence {
-        expected: &'static str,
-        found: String,
-    },
+    MissingExpression { found: String },
+    MissingColon { found: String },
+    MissingBlock { found: String },
+    MissingNewline { found: String },
+    MissingClosingDelimiter { expected: &'static str, found: String },
+    InvalidOperatorSequence { expected: &'static str, found: String },
     ChainedComparison,
     ChainedRange,
-    InvalidTypeAnnotation {
-        found: String,
-    },
-    InvalidFunctionDeclaration {
-        expected: &'static str,
-        found: String,
-    },
-    InvalidConditionalStructure {
-        reason: &'static str,
-    },
+    InvalidTypeAnnotation { found: String },
+    InvalidFunctionDeclaration { expected: &'static str, found: String },
+    InvalidConditionalStructure { reason: &'static str },
+    InvalidPattern { found: String },  // A `case` pattern that is not `some(x)`, `none`, `ok(x)`, `fail(x)` or `_`.
+    EmptyMatch, // A `match` with no `case`.
     IntegerOutOfRange,
     FloatOutOfRange,
     InvalidInterpolation(&'static str), // Something other than one expression inside `{...}` of a format string.
-    // Added after the last reported error when more were found.
-    TooManyErrors {
-        limit: usize,
-    },
+    TooManyErrors { limit: usize }, // Added after the last reported error when more were found.
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -89,6 +64,8 @@ pub fn describe_token_kind(kind: TokenKind) -> &'static str {
         Returns => "`returns`",
         When => "`when`",
         Otherwise => "`otherwise`",
+        Match => "`match`",
+        Case => "`case`",
         Return => "`return`",
         Break => "`break`",
         Continue => "`continue`",
@@ -156,54 +133,25 @@ impl fmt::Display for ParseErrorKind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             ParseErrorKind::Lexical(error) => write!(f, "{error}"),
-            ParseErrorKind::UnexpectedToken { found, expected } => {
-                write!(f, "expected {expected}, found {found}")
-            }
+            ParseErrorKind::UnexpectedToken { found, expected } => write!(f, "expected {expected}, found {found}"),
             ParseErrorKind::UnexpectedIndent => write!(f, "unexpected indentation"),
-            ParseErrorKind::MissingExpression { found } => {
-                write!(f, "expected an expression, found {found}")
-            }
+            ParseErrorKind::MissingExpression { found } => write!(f, "expected an expression, found {found}"),
             ParseErrorKind::MissingColon { found } => write!(f, "expected `:`, found {found}"),
-            ParseErrorKind::MissingBlock { found } => {
-                write!(
-                    f,
-                    "expected an indented block on the next line, found {found}"
-                )
-            }
-            ParseErrorKind::MissingNewline { found } => {
-                write!(f, "expected end of line, found {found}")
-            }
-            ParseErrorKind::MissingClosingDelimiter { expected, found } => {
-                write!(f, "expected closing `{expected}`, found {found}")
-            }
-            ParseErrorKind::InvalidOperatorSequence { expected, found } => {
-                write!(f, "invalid comparison: expected {expected}, found {found}")
-            }
-            ParseErrorKind::ChainedComparison => {
-                write!(
-                    f,
-                    "comparisons cannot be chained; use `and` to combine them"
-                )
-            }
+            ParseErrorKind::MissingBlock { found } => write!(f, "expected an indented block on the next line, found {found}"),
+            ParseErrorKind::MissingNewline { found } => write!(f, "expected end of line, found {found}"),
+            ParseErrorKind::MissingClosingDelimiter { expected, found } => write!(f, "expected closing `{expected}`, found {found}"),
+            ParseErrorKind::InvalidOperatorSequence { expected, found } => write!(f, "invalid comparison: expected {expected}, found {found}"),
+            ParseErrorKind::ChainedComparison => write!(f, "comparisons cannot be chained; use `and` to combine them"),
             ParseErrorKind::ChainedRange => write!(f, "ranges cannot be chained"),
-            ParseErrorKind::InvalidTypeAnnotation { found } => {
-                write!(f, "invalid type, found {found}")
-            }
-            ParseErrorKind::InvalidFunctionDeclaration { expected, found } => {
-                write!(
-                    f,
-                    "invalid function declaration: expected {expected}, found {found}"
-                )
-            }
+            ParseErrorKind::InvalidTypeAnnotation { found } => write!(f, "invalid type, found {found}"),
+            ParseErrorKind::InvalidFunctionDeclaration { expected, found } => write!(f, "invalid function declaration: expected {expected}, found {found}"),
             ParseErrorKind::InvalidConditionalStructure { reason } => write!(f, "{reason}"),
+            ParseErrorKind::InvalidPattern { found } => write!(f, "{found} is not a pattern; use `some(name)`, `none`, `ok(name)`, `fail(name)` or `_`"),
+            ParseErrorKind::EmptyMatch => write!(f, "a `match` needs at least one `case`"),
             ParseErrorKind::IntegerOutOfRange => write!(f, "integer literal is out of range"),
             ParseErrorKind::FloatOutOfRange => write!(f, "float literal is out of range"),
-            ParseErrorKind::InvalidInterpolation(reason) => {
-                write!(f, "invalid interpolation: {reason}")
-            }
-            ParseErrorKind::TooManyErrors { limit } => {
-                write!(f, "too many errors; only the first {limit} are shown")
-            }
+            ParseErrorKind::InvalidInterpolation(reason) => write!(f, "invalid interpolation: {reason}"),
+            ParseErrorKind::TooManyErrors { limit } => write!(f, "too many errors; only the first {limit} are shown"),
         }
     }
 }
@@ -213,11 +161,7 @@ impl fmt::Display for ParseError {
         match &self.kind {
             // The lexical error already carries its own position.
             ParseErrorKind::Lexical(error) => write!(f, "{error}"),
-            kind => write!(
-                f,
-                "{kind} at line {}, column {}",
-                self.span.start.line, self.span.start.column
-            ),
+            kind => write!(f, "{kind} at line {}, column {}", self.span.start.line, self.span.start.column),
         }
     }
 }

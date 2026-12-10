@@ -55,7 +55,7 @@ pub fn run_program(program: &Program, input: &mut dyn BufRead, output: &mut dyn 
     }
 
     for (name, function) in [
-         ("some", ValueFunction::Present),
+        ("some", ValueFunction::Present),
         ("none", ValueFunction::Absent),
         ("ok", ValueFunction::Success),
         ("fail", ValueFunction::Failure),
@@ -165,6 +165,24 @@ impl<'o> Interpreter<'o> {
 
                     return self.exec_block(&body.statements, &inner);
                 }
+            }
+            Statement::Match(node) => {
+                let value = self.eval(&node.scrutinee, scope)?;
+
+                for case in &node.cases {
+                    let Some(binding) = match_pattern(&case.pattern.kind, &value) else {
+                        continue;
+                    };
+                    let inner = Scope::new(Some(scope.clone()));
+
+                    if let (Some(name), Some(bound)) = (pattern_name(&case.pattern.kind), binding) {
+                        inner.declare(name, Binding::Value(bound));
+                    }
+
+                    return self.exec_block(&case.body.statements, &inner);
+                }
+
+                return Err(internal("no case of the match fits the value", node.span));
             }
             Statement::ForLoop(node) => {
                 match self.eval(&node.iterable, scope)? {
@@ -1353,4 +1371,28 @@ fn integer_operation(operator: BinaryOperator, a: i32, b: i32, span: Span) -> Re
     };
 
     Ok(Value::I32(result))
+}
+
+// Whether `value` fits the pattern. The inner Option holds the value to bind, if any.
+fn match_pattern(kind: &PatternKind, value: &Value) -> Option<Option<Value>> {
+    match (kind, value) {
+        (PatternKind::Wildcard, _) => Some(None),
+        (PatternKind::Some(_), Value::Option(Some(inner))) => Some(Some((**inner).clone())),
+        (PatternKind::None, Value::Option(None)) => Some(None),
+        (PatternKind::Ok(_), Value::Result(Ok(inner))) => Some(Some((**inner).clone())),
+        (PatternKind::Fail(_), Value::Result(Err(message))) => {
+            Some(Some(Value::String(message.clone())))
+        }
+        _ => None,
+    }
+}
+
+// The name a pattern binds, unless it was written as `_` or has none.
+fn pattern_name(kind: &PatternKind) -> Option<&str> {
+    match kind {
+        PatternKind::Some(name) | PatternKind::Ok(name) | PatternKind::Fail(name) => {
+            name.as_ref().map(|identifier| identifier.name.as_str())
+        }
+        PatternKind::None | PatternKind::Wildcard => None,
+    }
 }

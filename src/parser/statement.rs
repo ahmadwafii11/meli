@@ -23,6 +23,10 @@ impl Parser {
             TokenKind::Continue => self.parse_continue(),
             TokenKind::When => self.parse_conditional(),
             TokenKind::Repeat => self.parse_loop(),
+            TokenKind::Match => self.parse_match(),
+            TokenKind::Case => Err(
+                self.error_here(ParseErrorKind::InvalidConditionalStructure { reason: "`case` without a preceding `match`" }),
+            ),
             TokenKind::Otherwise => Err(self.error_here(
                 ParseErrorKind::InvalidConditionalStructure {
                     reason: "`otherwise` without a preceding `when`",
@@ -324,6 +328,131 @@ impl Parser {
         Ok(ConditionalBranch {
             condition,
             body,
+            span: self.span_from(start),
+        })
+    }
+
+     // match expression ":" Newline Indent case { case } Dedent
+    fn parse_match(&mut self) -> Result<Statement, ParseError> {
+        let start = self.start_position();
+        let errors_before = self.errors.len();
+
+        self.advance(); // match
+
+        let scrutinee = self.parse_expression()?;
+
+        self.expect_colon()?;
+
+        for kind in [TokenKind::Newline, TokenKind::Indent] {
+            if !self.eat(kind) {
+                return Err(self.error_here(ParseErrorKind::MissingBlock {
+                    found: self.found(),
+                }));
+            }
+        }
+
+        let mut cases = Vec::new();
+
+        loop {
+            self.skip_newlines();
+
+            match self.peek_kind() {
+                TokenKind::Dedent => {
+                    self.advance();
+                    break;
+                }
+                TokenKind::Eof => break,
+                _ => {
+                    let before = self.current;
+
+                    match self.parse_case() {
+                        Ok(case) => cases.push(case),
+                        Err(error) if self.recovering => {
+                            self.recover(error);
+
+                            if self.current == before {
+                                self.advance();
+                            }
+                        }
+                        Err(error) => return Err(error),
+                    }
+                }
+            }
+        }
+
+        let span = self.span_from(start);
+
+        // When every `case` was broken, those errors were reported already.
+        if cases.is_empty() && self.errors.len() == errors_before {
+            return Err(ParseError::new(ParseErrorKind::EmptyMatch, span));
+        }
+
+        Ok(Statement::Match(MatchStatement {
+            scrutinee,
+            cases,
+            span,
+        }))
+    }
+
+    // case pattern block
+    fn parse_case(&mut self) -> Result<MatchCase, ParseError> {
+        let start = self.start_position();
+
+        if !self.eat(TokenKind::Case) {
+            return Err(self.unexpected("`case`"));
+        }
+
+        let pattern = self.parse_pattern()?;
+        let body = self.parse_block()?;
+
+        Ok(MatchCase {
+            pattern,
+            body,
+            span: self.span_from(start),
+        })
+    }
+
+    // some(name) | ok(name) | fail(name) | none | _
+    fn parse_pattern(&mut self) -> Result<Pattern, ParseError> {
+        let start = self.start_position();
+
+        if !self.check(TokenKind::Identifier) {
+            return Err(
+                self.unexpected("a pattern such as `some(x)`, `none`, `ok(x)`, `fail(x)` or `_`")
+            );
+        }
+
+        let word = self.advance();
+
+        let kind = match word.lexeme.as_str() {
+            "none" => PatternKind::None,
+            "_" => PatternKind::Wildcard,
+            "some" | "ok" | "fail" => {
+                self.expect(TokenKind::LeftParen, "`(` and a name for the value")?;
+
+                let name = self.parse_identifier("a name for the value, or `_`")?;
+                let name = (name.name != "_").then_some(name);
+
+                self.expect_closing(TokenKind::RightParen, ")")?;
+
+                match word.lexeme.as_str() {
+                    "some" => PatternKind::Some(name),
+                    "ok" => PatternKind::Ok(name),
+                    _ => PatternKind::Fail(name),
+                }
+            }
+            other => {
+                return Err(ParseError::new(
+                    ParseErrorKind::InvalidPattern {
+                        found: format!("`{other}`"),
+                    },
+                    word.span,
+                ))
+            }
+        };
+
+        Ok(Pattern {
+            kind,
             span: self.span_from(start),
         })
     }

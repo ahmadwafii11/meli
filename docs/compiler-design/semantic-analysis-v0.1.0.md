@@ -132,6 +132,13 @@ Semua argumennya `String`; tipe lain adalah `ArgumentTypeMismatch`. Jumlah argum
 - `first(xs)`, `last(xs)` dan `pop(xs)` menerima `List[T]` dan menghasilkan `Option[T]` (`ExpectedKind` untuk tipe lain). `pop` mengubah `xs` seperti `append`: argumennya harus nama variabel `var` (`PopTargetNotVariable`, `PopFromImmutable`). `pop` boleh jadi pernyataan.
 - Option dan Result dapat dibandingkan dengan `==`/`!=` bila tipe isinya dapat dibandingkan; tidak punya urutan, tidak bisa diindeks atau diiterasi. `show`/`text` dapat diterapkan.
 
+### 7.1.1e. match
+
+- Nilai yang dicocokkan harus `Option[T]` atau `Result[T]` (`NotMatchable` untuk tipe lain). Pola `some`/`none` hanya untuk Option, `ok`/`fail` hanya untuk Result (`PatternTypeMismatch`); `_` cocok dengan keduanya.
+- Binding bertipe isi untuk `some(x)`/`ok(x)` dan `String` untuk `fail(x)`. Binding tidak dapat diubah dan hanya dikenal di dalam `case`-nya; ia boleh menutupi nama luar. Nama binding berbagi scope dengan badan `case`, jadi `let` dengan nama yang sama di badan itu adalah `AlreadyDeclared`. `_` tidak mendeklarasikan apa pun.
+- Kelengkapan: semua kemungkinan harus tercakup atau ditutup dengan `case _:` (`NonExhaustiveMatch`, pesannya menyebut `case` yang kurang). `case` yang diulang, `case` setelah `case _:`, dan `case _:` yang tidak punya sisa untuk dicakup adalah `UnreachableCase`. Bila tipe nilai tidak diketahui (`Type::Error`), kelengkapan tidak diperiksa.
+- `return`, `break`, dan `continue` mengikuti aturan biasa di dalam `case`.
+
 ### 7.1.2. Tensor
 
 - `Tensor[f32, d1, ..., dn]`: `n >= 1`, elemen `f32` saja. Argumen pertama selain `f32`, tanpa dimensi, atau dimensi yang bukan integer adalah `InvalidTypeArguments`; dimensi 0 atau lebih dari `i32::MAX` adalah `InvalidTensorDimension`. Kecocokan tipe membandingkan seluruh shape; `Tensor` dan `Array` tidak pernah cocok satu sama lain.
@@ -221,6 +228,8 @@ String: `NotConvertibleToText`.
 List: `ExpectedList`, `AppendTargetNotVariable`, `AppendToImmutable`.
 
 Option dan Result: `ExpectedKind`, `NeedsKnownType`, `PopTargetNotVariable`, `PopFromImmutable`.
+
+Match: `NotMatchable`, `PatternTypeMismatch`, `NonExhaustiveMatch`, `UnreachableCase`.
 
 Array: `InvalidTypeArguments`, `InvalidArrayLength`, `EmptyArrayLiteral`, `InvalidElementType`, `NotIndexable`, `IndexNotInteger`, `ConstantIndexOutOfBounds`, `ExpectedArray`.
 

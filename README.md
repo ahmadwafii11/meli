@@ -820,6 +820,67 @@ if err != nil {
 }
 ```
 
+### Pencocokan pola: `match`
+
+`match` memeriksa `Option` atau `Result` dan menjalankan satu `case` yang cocok, tanpa
+`is_some` lalu `unwrap`. Pola yang ada: `some(nama)`, `none`, `ok(nama)`, `fail(nama)`, dan `_`
+(cocok dengan apa saja). `nama` hanya dikenal di dalam `case`-nya dan tidak bisa diubah; untuk
+`fail(nama)` tipenya `String`. Semua kemungkinan harus tercakup, atau ditutup dengan `case _:`
+(harus paling akhir); kalau tidak, `meli check` menolak programnya sebelum berjalan. Nilai yang
+dicocokkan dihitung sekali. `match` adalah pernyataan, bukan ekspresi; `return`, `break`, dan
+`continue` boleh dipakai di dalam `case`. `match` dan `case` sekarang kata cadangan.
+
+**MeliLang**
+```text
+let age: Option[i32] be try_to_i32("42")
+
+match age:
+    case some(n):
+        show f"umur {n}"
+    case none:
+        show "bukan angka"
+
+let file: Result[String] be try_read_file("missing.txt")
+
+match file:
+    case ok(text):
+        show text
+    case fail(message):
+        show f"gagal: {message}"
+```
+
+**Python 3.10+**
+```python
+match age:
+    case int(n):
+        print(f"umur {n}")
+    case None:
+        print("bukan angka")
+
+try:
+    text = open("missing.txt").read()
+    print(text)
+except OSError as e:
+    print(f"gagal: {e}")
+```
+
+**Rust**
+```rust
+match age {
+    Some(n) => println!("umur {}", n),
+    None => println!("bukan angka"),
+}
+
+match std::fs::read_to_string("missing.txt") {
+    Ok(text) => println!("{}", text),
+    Err(message) => println!("gagal: {}", message),
+}
+```
+
+**JavaScript** dan **Go** tidak punya `match`; yang paling dekat adalah `switch` atau `if`, dan
+keduanya tidak memeriksa apakah semua kemungkinan sudah ditangani. Di MeliLang dan Rust, lupa
+satu kasus adalah error sebelum program berjalan.
+
 ### Input dan file
 
 `ask(prompt)` mencetak prompt, lalu membaca satu baris dari keyboard sebagai `String`.
@@ -953,7 +1014,7 @@ eksternal, dan bentuknya baru dicek saat berjalan.
 
 - Literal string atau kurung kurawal di dalam `{...}` pada interpolasi (taruh dulu di variabel), dan perbandingan urutan string (`is less than`).
 - Operasi folder dan hapus file.
-- Pencocokan pola (`match`), operator perambatan galat (`?`), tipe galat buatan sendiri (`Result[T, E]`), `map`, dan `and_then`. `Option` dan `Result` dibaca lewat fungsi seperti `unwrap_or`.
+- Pola bersarang atau pola literal di `match` (mis. `some(some(x))`, `case 0:`), `match` sebagai ekspresi, operator perambatan galat (`?`), tipe galat buatan sendiri (`Result[T, E]`), `map`, dan `and_then`.
 - Operasi list lain: hapus di indeks tertentu, urut, cari (`contains`), potong (`slice`). `append` dan `pop` hanya menerima nama variabel, bukan `xs[i]`.
 - Konversi tipe eksplisit antara `i32` dan `f32`.
 - Fungsi sebagai nilai, closure, struct, dan modul bawaan. Baris `use ml` hanya mencatat nama modul.
@@ -1005,7 +1066,8 @@ CI (GitHub Actions) menjalankan ketiganya, lalu menjalankan semua program di `ex
 | 14 | input (`ask`, `to_i32`, `to_f32`) dan file (`read_file`, `write_file`, `append_file`, `file_exists`) | selesai |
 | 15 | `List[T]`, `[]`, `append`, `split`, `join`, `lines`, `read_lines`, `write_lines` | selesai |
 | 16 | `Option[T]`, `Result[T]`, `some`/`none`/`ok`/`fail`, `unwrap`, `try_...`, `first`/`last`/`pop` | selesai |
-| 17 | `match` / `case` untuk Option dan Result, dengan pemeriksaan kelengkapan | tahap selanjutnya |
+| 17 | `match` / `case` untuk `Option` dan `Result`, dengan pemeriksaan kelengkapan | selesai |
+| 18 | `remove_at`, `insert_at`, `contains`, `index_of`, `slice`; `append` / `pop` pada `xs[i]` | tahap selanjutnya |
 
 ## Lisensi
 

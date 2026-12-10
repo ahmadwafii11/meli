@@ -126,6 +126,7 @@ pub enum Statement {
     Assignment(Assignment),
     FunctionDefinition(FunctionDefinition),
     Conditional(Conditional),
+    Match(MatchStatement),
     ForLoop(ForLoop),
     WhileLoop(WhileLoop),
     Return(ReturnStatement),
@@ -136,6 +137,23 @@ pub enum Statement {
     Expression(ExpressionStatement),
 }
 ```
+
+### 4.1a. Match
+
+```rust
+pub struct MatchStatement { pub scrutinee: Expression, pub cases: Vec<MatchCase>, pub span: Span }
+pub struct MatchCase { pub pattern: Pattern, pub body: Block, pub span: Span }
+pub struct Pattern { pub kind: PatternKind, pub span: Span }
+pub enum PatternKind {
+    Some(Option<Identifier>),
+    None,
+    Ok(Option<Identifier>),
+    Fail(Option<Identifier>),
+    Wildcard,
+}
+```
+
+Nama `_` pada `some(_)` disimpan sebagai `None` (tidak ada binding). `match` adalah pernyataan, bukan ekspresi.
 
 ### 4.2. Variable Declaration
 

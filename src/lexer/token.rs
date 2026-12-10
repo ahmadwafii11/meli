@@ -11,6 +11,8 @@ pub enum TokenKind {
     Returns,
     When,
     Otherwise,
+    Match,
+    Case,
     Return,
     Break,
     Continue,

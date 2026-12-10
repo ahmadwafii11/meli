@@ -15,6 +15,7 @@ pub enum Statement {
     Assignment(Assignment),
     FunctionDefinition(FunctionDefinition),
     Conditional(Conditional),
+    Match(MatchStatement),
     ForLoop(ForLoop),
     WhileLoop(WhileLoop),
     Return(ReturnStatement),
@@ -33,6 +34,7 @@ impl Statement {
             Statement::Assignment(node) => node.span,
             Statement::FunctionDefinition(node) => node.span,
             Statement::Conditional(node) => node.span,
+            Statement::Match(node) => node.span,
             Statement::ForLoop(node) => node.span,
             Statement::WhileLoop(node) => node.span,
             Statement::Return(node) => node.span,
@@ -107,6 +109,37 @@ pub struct Conditional {
     pub branches: Vec<ConditionalBranch>,
     pub else_body: Option<Block>,
     pub span: Span,
+}
+
+// `match value:` followed by indented `case` blocks.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MatchStatement {
+    pub scrutinee: Expression,
+    pub cases: Vec<MatchCase>,
+    pub span: Span,
+}
+
+// `case some(x)`: and its block
+#[derive(Debug, Clone, PartialEq)]
+pub struct  MatchCase {
+    pub pattern: Pattern,
+    pub body: Block,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pattern {
+    pub kind: PatternKind,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum PatternKind {
+    Some(Option<Identifier>),
+    None,
+    Ok(Option<Identifier>),
+    Fail(Option<Identifier>),
+    Wildcard,
 }
 
 #[derive(Debug, Clone, PartialEq)]

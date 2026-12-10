@@ -79,6 +79,8 @@ Keywords merupakan kata-kata yang memiliki makna khusus dalam grammar MeliLang.
 | `returns` | `Returns` | Menentukan tipe kembalian fungsi |
 | `when` | `When` | Memulai conditional |
 | `otherwise` | `Otherwise` | Alternatif conditional |
+| `match` | `Match` | Memulai pencocokan pola |
+| `case` | `Case` | Satu cabang di dalam `match` |
 | `return` | `Return` | Mengembalikan nilai |
 | `break` | `Break` | Keluar dari perulangan terdalam |
 | `continue` | `Continue` | Lanjut ke putaran berikutnya dari perulangan terdalam |

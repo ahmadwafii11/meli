@@ -140,6 +140,11 @@ Operan dan argumen fungsi dievaluasi dari kiri ke kanan. Nilai sebuah deklarasi 
 - Fungsi `try_...` menjalankan fungsi biasanya dan mengubah galat yang dapat dipulihkan (`FileError`, `StringTooLong`, `ListTooLong`, `InvalidNumber`, `EndOfInput`) menjadi `none` atau `fail(<teks galat yang sama>)`. Galat lain, misalnya pembagian dengan nol di dalam argumen, tetap menghentikan program. `try_write_file`, `try_append_file`, dan `try_write_lines` menghasilkan `ok(true)`.
 - `first` dan `last` membaca elemen; `pop` membuang elemen terakhir di tempat (`Scope::update`, tanpa menyalin bila tidak ada salinan lain) dan mengembalikannya sebagai Option.
 
+### 5.8e. match
+
+- Nilai yang dicocokkan dievaluasi sekali. `case` diperiksa dari atas; yang pertama cocok dijalankan dalam scope baru berisi binding (nilai disalin, semantik nilai), lalu `match` selesai. `Flow` dari badan (`Return`, `Break`, `Continue`) diteruskan.
+- Pemeriksa kelengkapan menjamin ada `case` yang cocok; bila tidak, interpreter melaporkan error internal.
+
 ### 5.8a. String
 
 - `a + b` membentuk string baru; `text(x)` dan `{x}` dalam `f"..."` memakai format `show` (`2.0`, `true`, `[1, 2]`, string tanpa tanda kutip di tingkat atas).

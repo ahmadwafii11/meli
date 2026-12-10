@@ -6,6 +6,13 @@ use crate::span::{Position, Span};
 
 // Functions that exist in every program. 
 // They live in a scope outside the program's own, so a program may define a name of its own that hides one.
+// The name a pattern gives to the value inside, if it has one.
+fn pattern_binding(pattern: &Pattern) -> Option<&Identifier> {
+    match &pattern.kind {
+        PatternKind::Some(name) | PatternKind::Ok(name) |PatternKind::Fail(name) => name.as_ref(), PatternKind::None | PatternKind::Wildcard => None
+    }
+}
+
 // The built-ins that change the list named by their first argument.
 #[derive(Clone, Copy)]
 enum Mutation {
@@ -197,6 +204,19 @@ impl Resolver {
 
                 if let Some(body) = &node.else_body {
                     self.in_scope(false, |this| this.visit_statements(&body.statements));
+                }
+            }
+            Statement::Match(node) => {
+                self.visit_expression(&node.scrutinee);
+
+                for case in &node.cases {
+                    self.in_scope(false, |this|{
+                        if let Some(binding) = pattern_binding(&case.pattern) {
+                            this.declare(binding, SymbolKind::Variable { mutable: false });
+                        }
+
+                        this.visit_statements(&case.body.statements);
+                    });
                 }
             }
             Statement::ForLoop(node) => {

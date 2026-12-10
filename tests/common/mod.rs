@@ -149,6 +149,28 @@ pub fn stmt(s: &Statement) -> String {
             out.push(')');
             out
         }
+        Statement::Match(m) => {
+            let mut out = format!("(match {}", expr(&m.scrutinee));
+
+            for case in &m.cases {
+                let name = |n: &Option<Identifier>| match n {
+                    Some(identifier) => identifier.name.clone(),
+                    None => "_".to_string(),
+                };
+                let pattern = match &case.pattern.kind {
+                    PatternKind::Some(n) => format!("some({})", name(n)),
+                    PatternKind::None => "none".to_string(),
+                    PatternKind::Ok(n) => format!("ok({})", name(n)),
+                    PatternKind::Fail(n) => format!("fail({})", name(n)),
+                    PatternKind::Wildcard => "_".to_string(),
+                };
+
+                out.push_str(&format!(" (case {} {})", pattern, block(&case.body)));
+            }
+
+            out.push(')');
+            out
+        }
         Statement::ForLoop(f) => format!(
             "(for {} {} {})",
             f.variable.name,

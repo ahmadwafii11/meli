@@ -790,6 +790,8 @@ impl<'src> Lexer<'src> {
             "returns" => TokenKind::Returns,
             "when" => TokenKind::When,
             "otherwise" => TokenKind::Otherwise,
+            "match" => TokenKind::Match,
+            "case" => TokenKind::Case,
             "return" => TokenKind::Return,
             "break" => TokenKind::Break,
             "continue" => TokenKind::Continue,

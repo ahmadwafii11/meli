@@ -314,6 +314,116 @@ impl Checker {
         }
     }
 
+    // `match`: the patterns must fit the type, cover every possibility, and not repeat.
+    fn check_match(&mut self, node: &MatchStatement) {
+        let scrutinee = self.value_type(&node.scrutinee);
+
+        // The type of the value inside `some(...)` and `ok(...)`.
+        let (is_option, inner) = match &scrutinee {
+            Type::Option(inner) => (Some(true), (**inner).clone()),
+            Type::Result(inner) => (Some(false), (**inner).clone()),
+            Type::Error => (None, Type::Error),
+            other => {
+                self.error(
+                    SemanticErrorKind::NotMatchable {
+                        found: other.clone(),
+                    },
+                    node.scrutinee.span(),
+                );
+
+                (None, Type::Error)
+            }
+        };
+        let known = is_option.is_some();
+
+        // Whether `some`/`ok` and `none`/`fail` were seen, in that order.
+        let (mut first, mut second, mut wildcard) = (false, false, false);
+
+        for case in &node.cases {
+            let pattern = &case.pattern;
+            let mut binding_type = Type::Error;
+
+            let seen = match (&pattern.kind, is_option) {
+                (PatternKind::Wildcard, _) => None,
+                (PatternKind::Some(_), Some(true)) | (PatternKind::Ok(_), Some(false)) => {
+                    binding_type = inner.clone();
+
+                    Some(&mut first)
+                }
+                (PatternKind::None, Some(true)) | (PatternKind::Fail(_), Some(false)) => {
+                    if matches!(pattern.kind, PatternKind::Fail(_)) {
+                        binding_type = Type::String;
+                    }
+
+                    Some(&mut second)
+                }
+                (kind, _) => {
+                    if known {
+                        self.error(
+                            SemanticErrorKind::PatternTypeMismatch {
+                                pattern: pattern_text(kind),
+                                found: scrutinee.clone(),
+                            },
+                            pattern.span,
+                        );
+                    }
+
+                    None
+                }
+            };
+
+            match seen {
+                Some(flag) => {
+                    if *flag || wildcard {
+                        self.error(SemanticErrorKind::UnreachableCase, pattern.span);
+                    }
+
+                    *flag = true;
+                }
+                None if matches!(pattern.kind, PatternKind::Wildcard) => {
+                    if wildcard || (first && second) {
+                        self.error(SemanticErrorKind::UnreachableCase, pattern.span);
+                    }
+
+                    wildcard = true;
+                }
+                None => {}
+            }
+
+            self.in_scope(false, |this| {
+                if let Some(binding) = pattern_binding_name(&pattern.kind) {
+                    this.declare(binding, Entry::Value(binding_type));
+                }
+
+                this.check_statements(&case.body.statements);
+            });
+        }
+
+        if known && !wildcard {
+            let (first_name, second_name) = if is_option == Some(true) {
+                ("some(value)", "none")
+            } else {
+                ("ok(value)", "fail(message)")
+            };
+            let mut missing = Vec::new();
+
+            if !first {
+                missing.push(first_name);
+            }
+
+            if !second {
+                missing.push(second_name);
+            }
+
+            if !missing.is_empty() {
+                self.error(
+                    SemanticErrorKind::NonExhaustiveMatch { missing },
+                    node.scrutinee.span(),
+                );
+            }
+        }
+    }
+
     // `List[T]`
     fn resolve_list_type(&mut self, generic: &GenericType) -> Type {
         let [TypeArgument::Type(element)] = &generic.arguments[..] else {
@@ -438,6 +548,7 @@ impl Checker {
                     self.in_scope(false, |this| this.check_statements(&body.statements));
                 }
             }
+            Statement::Match(node) => self.check_match(node),
             Statement::ForLoop(node) => {
                 let iterable = self.value_type(&node.iterable);
 
@@ -1624,5 +1735,26 @@ fn operator_text(operator: BinaryOperator) -> &'static str {
         BinaryOperator::LessEqual => "is at most",
         BinaryOperator::And => "and",
         BinaryOperator::Or => "or",
+    }
+}
+
+// How a pattern is written, for messages.
+fn pattern_text(kind: &PatternKind) -> &'static str {
+    match kind {
+        PatternKind::Some(_) => "some(...)",
+        PatternKind::None => "none",
+        PatternKind::Ok(_) => "ok(...)",
+        PatternKind::Fail(_) => "fail(...)",
+        PatternKind::Wildcard => "_",
+    }
+}
+
+// The name a pattern gives to the value inside, if it has one.
+fn pattern_binding_name(kind: &PatternKind) -> Option<&str> {
+    match kind {
+        PatternKind::Some(name) | PatternKind::Ok(name) | PatternKind::Fail(name) => {
+            name.as_ref().map(|identifier| identifier.name.as_str())
+        }
+        PatternKind::None | PatternKind::Wildcard => None,
     }
 }
