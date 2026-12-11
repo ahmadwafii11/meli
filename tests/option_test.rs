@@ -318,7 +318,7 @@ fn test_pop_needs_a_var() {
         }]
     );
     assert_eq!(
-        type_errors("var xs: List[List[i32]] be [[1]]\nshow pop(xs[0])\n"),
+        type_errors("var xs: List[i32] be [1]\nshow pop(first(xs))\n"),
         vec![SemanticErrorKind::PopTargetNotVariable]
     );
     assert_eq!(

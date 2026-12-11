@@ -9,7 +9,8 @@ use crate::span::{Position, Span};
 // The name a pattern gives to the value inside, if it has one.
 fn pattern_binding(pattern: &Pattern) -> Option<&Identifier> {
     match &pattern.kind {
-        PatternKind::Some(name) | PatternKind::Ok(name) |PatternKind::Fail(name) => name.as_ref(), PatternKind::None | PatternKind::Wildcard => None
+        PatternKind::Some(name) | PatternKind::Ok(name) | PatternKind::Fail(name) => name.as_ref(),
+        PatternKind::None | PatternKind::Wildcard => None,
     }
 }
 
@@ -18,9 +19,10 @@ fn pattern_binding(pattern: &Pattern) -> Option<&Identifier> {
 enum Mutation {
     Append,
     Pop,
+    Other(&'static str),
 }
 
-pub const BUILTIN_FUNCTIONS: [(&str, Arity); 43] = [
+pub const BUILTIN_FUNCTIONS: [(&str, Arity); 49] = [
     ("length", Arity::Exactly(1)),
     ("text", Arity::Exactly(1)),
     ("zeros", Arity::Any),
@@ -64,6 +66,12 @@ pub const BUILTIN_FUNCTIONS: [(&str, Arity); 43] = [
     ("first", Arity::Exactly(1)),
     ("last", Arity::Exactly(1)),
     ("pop", Arity::Exactly(1)),
+    ("remove_at", Arity::Exactly(2)),
+    ("try_remove_at", Arity::Exactly(2)),
+    ("insert_at", Arity::Exactly(3)),
+    ("contains", Arity::Exactly(2)),
+    ("index_of", Arity::Exactly(2)),
+    ("slice", Arity::Exactly(3)),
 ];
 
 #[derive(Clone, Copy)]
@@ -210,7 +218,7 @@ impl Resolver {
                 self.visit_expression(&node.scrutinee);
 
                 for case in &node.cases {
-                    self.in_scope(false, |this|{
+                    self.in_scope(false, |this| {
                         if let Some(binding) = pattern_binding(&case.pattern) {
                             this.declare(binding, SymbolKind::Variable { mutable: false });
                         }
@@ -412,6 +420,9 @@ impl Resolver {
                 match (callee.name.as_str(), call.arguments.len()) {
                     ("append", 2) => Some(Mutation::Append),
                     ("pop", 1) => Some(Mutation::Pop),
+                    ("remove_at", 2) => Some(Mutation::Other("remove_at")),
+                    ("try_remove_at", 2) => Some(Mutation::Other("try_remove_at")),
+                    ("insert_at", 3) => Some(Mutation::Other("insert_at")),
                     _ => None,
                 }
             }
@@ -427,18 +438,25 @@ impl Resolver {
     }
 
     fn visit_mutated_target(&mut self, target: &Expression, kind: Mutation) {
-        let Expression::Identifier(identifier) = target else {
+        let Some((identifier, indices)) = target.as_place() else {
             self.visit_expression(target);
             self.error(
                 match kind {
                     Mutation::Append => SemanticErrorKind::AppendTargetNotVariable,
                     Mutation::Pop => SemanticErrorKind::PopTargetNotVariable,
+                    Mutation::Other(function) => {
+                        SemanticErrorKind::MutationTargetNotVariable { function }
+                    }
                 },
                 target.span(),
             );
 
             return;
         };
+
+        for index in indices {
+            self.visit_expression(index);
+        }
 
         let Some(symbol) = self.resolve(identifier) else {
             return;
@@ -451,6 +469,9 @@ impl Resolver {
                 match kind {
                     Mutation::Append => SemanticErrorKind::AppendToImmutable { name },
                     Mutation::Pop => SemanticErrorKind::PopFromImmutable { name },
+                    Mutation::Other(function) => {
+                        SemanticErrorKind::MutateImmutable { function, name }
+                    }
                 },
                 identifier.span,
             );

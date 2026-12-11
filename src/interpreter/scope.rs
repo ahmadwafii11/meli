@@ -71,6 +71,12 @@ pub enum ValueFunction {
     First,
     Last,
     Pop,
+    RemoveAt,
+    TryRemoveAt,
+    InsertAt,
+    Contains,
+    IndexOf,
+    Slice,
 }
 
 // A run-time scope. 

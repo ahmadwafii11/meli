@@ -77,6 +77,12 @@ pub fn run_program(program: &Program, input: &mut dyn BufRead, output: &mut dyn 
         ("first", ValueFunction::First),
         ("last", ValueFunction::Last),
         ("pop", ValueFunction::Pop),
+        ("remove_at", ValueFunction::RemoveAt),
+        ("try_remove_at", ValueFunction::TryRemoveAt),
+        ("insert_at", ValueFunction::InsertAt),
+        ("contains", ValueFunction::Contains),
+        ("index_of", ValueFunction::IndexOf),
+        ("slice", ValueFunction::Slice),
     ] {
         prelude.declare(name, Binding::Builtin(BuiltinFunction::Value(function)));
     }
@@ -196,7 +202,8 @@ impl<'o> Interpreter<'o> {
                             }
                         }
                     }
-                    // Holding the array keeps what the loop visits fixed, even if the body changes the variable: the first change makes a private copy.
+                    // Holding the array keeps what the loop visits fixed, even if the
+                    // body changes the variable: the first change makes a private copy.
                     Value::Array(items) => {
                         for item in items.iter() {
                             match self.exec_iteration(node, item.clone(), scope)? {
@@ -310,6 +317,28 @@ impl<'o> Interpreter<'o> {
             }
             None => Err(internal("assignment to an unknown variable", node.span)),
         }
+    }
+
+    // The variable and the evaluated indices of a place such as `xs` or `rows[i][j]`.
+    fn eval_place<'a>(
+        &mut self,
+        target: &'a Expression,
+        scope: &Rc<Scope<'a>>,
+    ) -> Result<(String, Vec<i32>)> {
+        let Some((root, index_expressions)) = target.as_place() else {
+            return Err(internal("a list variable was expected", target.span()));
+        };
+
+        let mut indices = Vec::with_capacity(index_expressions.len());
+
+        for index in index_expressions {
+            match self.eval(index, scope)? {
+                Value::I32(number) => indices.push(number),
+                _ => return Err(internal("an index is not an integer", index.span())),
+            }
+        }
+
+        Ok((root.name.clone(), indices))
     }
 
     fn eval_bool<'a>(&mut self, expression: &'a Expression, scope: &Rc<Scope<'a>>) -> Result<bool> {
@@ -654,13 +683,57 @@ impl<'o> Interpreter<'o> {
         }
 
         if function == Pop {
-            let [Expression::Identifier(target)] = &node.arguments[..] else {
-                return Err(internal("`pop` needs a variable", span));
+            let (name, indices) = self.eval_place(&node.arguments[0], scope)?;
+            let popped = modify_list(scope, &name, &indices, span, |items| items.pop())?;
+
+            return Ok(Value::Option(popped.map(Box::new)));
+        }
+
+        if matches!(function, RemoveAt | TryRemoveAt | InsertAt) {
+            let (name, indices) = self.eval_place(&node.arguments[0], scope)?;
+            let Value::I32(index) = self.eval(&node.arguments[1], scope)? else {
+                return Err(internal("an index is not an integer", span));
             };
 
-            return match scope.update(&target.name, pop_element) {
-                Some(Some(value)) => Ok(Value::Option(value.map(Box::new))),
-                _ => Err(internal("`pop` on something that is not a list", span)),
+            if function == InsertAt {
+                let value = self.eval(&node.arguments[2], scope)?;
+
+                modify_list(scope, &name, &indices, span, |items| {
+                    let length = items.len();
+
+                    match usize::try_from(index).ok().filter(|&at| at <= length) {
+                        None => Err(RuntimeErrorKind::IndexOutOfBounds { index, length }),
+                        Some(_) if length >= MAX_LIST_ELEMENTS => {
+                            Err(RuntimeErrorKind::ListTooLong {
+                                limit: MAX_LIST_ELEMENTS,
+                            })
+                        }
+                        Some(at) => {
+                            items.insert(at, value);
+
+                            Ok(())
+                        }
+                    }
+                })?
+                .map_err(|kind| error(kind, span))?;
+
+                return Ok(Value::Unit);
+            }
+
+            let removed = modify_list(scope, &name, &indices, span, |items| {
+                let length = items.len();
+
+                match usize::try_from(index).ok().filter(|&at| at < length) {
+                    Some(at) => Ok(items.remove(at)),
+                    None => Err(RuntimeErrorKind::IndexOutOfBounds { index, length }),
+                }
+            })?;
+
+            return match (function, removed) {
+                (RemoveAt, Ok(value)) => Ok(value),
+                (RemoveAt, Err(kind)) => Err(error(kind, span)),
+                (_, Ok(value)) => Ok(Value::Option(Some(Box::new(value)))),
+                (_, Err(_)) => Ok(Value::Option(None)),
             };
         }
 
@@ -701,6 +774,29 @@ impl<'o> Interpreter<'o> {
                 Err(message) => Ok(Value::String(message.clone())),
                 Ok(_) => Err(failed("`error_of` was given an `ok` Result".to_string())),
             },
+            (Contains, [Value::Array(items), wanted]) => Ok(Value::Bool(items.contains(wanted))),
+            (Contains, [Value::String(text), Value::String(part)]) => {
+                Ok(Value::Bool(text.contains(part.as_str())))
+            }
+            (IndexOf, [Value::Array(items), wanted]) => Ok(Value::Option(
+                items
+                    .iter()
+                    .position(|item| item == wanted)
+                    .and_then(|at| i32::try_from(at).ok())
+                    .map(|at| Box::new(Value::I32(at))),
+            )),
+            (Slice, [Value::Array(items), Value::I32(start), Value::I32(end)]) => {
+                let (from, to) =
+                    slice_bounds(*start, *end, items.len()).map_err(|k| error(k, span))?;
+
+                Ok(Value::Array(Rc::new(items[from..to].to_vec())))
+            }
+            (Slice, [Value::String(text), Value::I32(start), Value::I32(end)]) => {
+                let length = text.chars().count();
+                let (from, to) = slice_bounds(*start, *end, length).map_err(|k| error(k, span))?;
+
+                checked_text(text.chars().skip(from).take(to - from).collect(), span)
+            }
             (First, [Value::Array(items)]) => {
                 Ok(Value::Option(items.first().cloned().map(Box::new)))
             }
@@ -719,20 +815,28 @@ impl<'o> Interpreter<'o> {
         let span = node.span;
 
         if builtin == BuiltinFunction::Append {
-            let [Expression::Identifier(target), value] = &node.arguments[..] else {
-                return Err(internal("`append` needs a variable and a value", span));
+            let [target, value] = &node.arguments[..] else {
+                return Err(internal("`append` needs a list and a value", span));
             };
+            let (name, indices) = self.eval_place(target, scope)?;
             let value = self.eval(value, scope)?;
 
-            return match scope.update(&target.name, |slot| append_element(slot, value)) {
-                Some(Ok(())) => Ok(Value::Unit),
-                Some(Err(())) => Err(error(
+            return match modify_list(scope, &name, &indices, span, |items| {
+                if items.len() >= MAX_LIST_ELEMENTS {
+                    return Err(());
+                }
+
+                items.push(value);
+
+                Ok(())
+            })? {
+                Ok(()) => Ok(Value::Unit),
+                Err(()) => Err(error(
                     RuntimeErrorKind::ListTooLong {
                         limit: MAX_LIST_ELEMENTS,
                     },
                     span,
                 )),
-                None => Err(internal("`append` to an unknown variable", span)),
             };
         }
 
@@ -956,36 +1060,7 @@ fn is_recoverable(kind: &RuntimeErrorKind) -> bool {
     )
 }
 
-// Removes the last element of the list in `slot`. 
-// None when `slot` is not a list.
-fn pop_element(slot: &mut Value) -> Option<Option<Value>> {
-    let Value::Array(items) = slot else {
-        return None;
-    };
-
-    if items.is_empty() {
-        return Some(None);
-    }
-
-    Some(Rc::make_mut(items).pop())
-}
-
 pub const MAX_LIST_ELEMENTS: usize = 10_000_000; // The most elements one List may hold.
-
-// Adds `value` to the end of the list stored in `slot`. Err when the list is full.
-fn append_element(slot: &mut Value, value: Value) -> std::result::Result<(), ()> {
-    let Value::Array(items) = slot else {
-        return Err(());
-    };
-
-    if items.len() >= MAX_LIST_ELEMENTS {
-        return Err(());
-    }
-
-    Rc::make_mut(items).push(value);
-
-    Ok(())
-}
 
 // A list of Strings, one for each piece.
 fn string_list<'t>(pieces: impl Iterator<Item = &'t str>, span: Span) -> Result<Value> {
@@ -1076,6 +1151,67 @@ fn element_at(items: &[Value], index: i32) -> Option<Value> {
 enum ElementError {
     OutOfBounds { index: i32, length: usize },
     NotAnArray,
+}
+
+// Runs `change` on the list at `slot[indices[0]][indices[1]]...`.
+fn with_list<R>(
+    slot: &mut Value,
+    indices: &[i32],
+    change: impl FnOnce(&mut Vec<Value>) -> R,
+) -> std::result::Result<R, ElementError> {
+    let Value::Array(items) = slot else {
+        return Err(ElementError::NotAnArray);
+    };
+
+    let Some((&index, rest)) = indices.split_first() else {
+        // Copies the list first if another variable still shares it.
+        return Ok(change(Rc::make_mut(items)));
+    };
+
+    let length = items.len();
+
+    let Some(position) = usize::try_from(index).ok().filter(|&p| p < length) else {
+        return Err(ElementError::OutOfBounds { index, length });
+    };
+
+    with_list(&mut Rc::make_mut(items)[position], rest, change)
+}
+
+// Changes the list that a place such as `xs` or `rows[0]` names, in place.
+fn modify_list<R>(
+    scope: &Rc<Scope<'_>>,
+    name: &str,
+    indices: &[i32],
+    span: Span,
+    change: impl FnOnce(&mut Vec<Value>) -> R,
+) -> Result<R> {
+    match scope.update(name, |slot| with_list(slot, indices, change)) {
+        Some(Ok(result)) => Ok(result),
+        Some(Err(ElementError::OutOfBounds { index, length })) => Err(error(
+            RuntimeErrorKind::IndexOutOfBounds { index, length },
+            span,
+        )),
+        Some(Err(ElementError::NotAnArray)) => Err(internal("a list was expected", span)),
+        None => Err(internal("a list in an unknown variable", span)),
+    }
+}
+
+// `slice(x, start, end)` needs `0 <= start <= end <= length`.
+fn slice_bounds(
+    start: i32,
+    end: i32,
+    length: usize,
+) -> std::result::Result<(usize, usize), RuntimeErrorKind> {
+    let invalid = RuntimeErrorKind::InvalidSlice { start, end, length };
+
+    let from = usize::try_from(start).map_err(|_| invalid.clone())?;
+    let to = usize::try_from(end).map_err(|_| invalid.clone())?;
+
+    if from > to || to > length {
+        return Err(invalid);
+    }
+
+    Ok((from, to))
 }
 
 // Stores `value` at `slot[indices[0]][indices[1]]...`.

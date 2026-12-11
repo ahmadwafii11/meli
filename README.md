@@ -673,6 +673,31 @@ dipakai sebagai pernyataan: `xs` harus nama variabel `var`. `split`, `join`, `li
 `read_lines` mengubah teks dari dan ke list. List berperilaku sebagai nilai: `let b be a`
 menyalin (copy-on-write). Satu list dibatasi 10 juta elemen.
 
+Operasi lain: `remove_at(xs, i)` menghapus elemen ke-`i` dan mengembalikannya (`try_remove_at`
+mengembalikan `Option` bila indeks di luar batas), `insert_at(xs, i, v)` menyisipkan sebelum
+elemen ke-`i` (`i` boleh sama dengan `length(xs)`), `contains(xs, v)` dan `index_of(xs, v)`
+(`Option[i32]`, kemunculan pertama) mencari, dan `slice(xs, mulai, akhir)` menyalin bagian
+`mulai` sampai sebelum `akhir`. `contains` dan `slice` juga bekerja pada `String` (per karakter),
+dan semuanya yang hanya membaca juga menerima `Array`. Indeks di luar batas atau batas `slice`
+yang salah menghentikan program. Yang mengubah list (`append`, `pop`, `remove_at`, `insert_at`)
+menerima variabel `var` atau elemennya, misalnya `append(rows[0], 5)` pada `List[List[i32]]`.
+
+```text
+var xs: List[String] be ["a", "b", "c"]
+
+show remove_at(xs, 1)            # b
+insert_at(xs, 0, "z")
+show xs                          # ["z", "a", "c"]
+show contains(xs, "c")           # true
+show index_of(xs, "q")           # none
+show slice(xs, 1, 3)             # ["a", "c"]
+show slice("hello world", 6, 11) # world
+
+var rows: List[List[i32]] be [[1], [2]]
+append(rows[0], 7)
+show rows                        # [[1, 7], [2]]
+```
+
 **MeliLang**
 ```text
 var xs: List[i32] be []
@@ -1015,7 +1040,7 @@ eksternal, dan bentuknya baru dicek saat berjalan.
 - Literal string atau kurung kurawal di dalam `{...}` pada interpolasi (taruh dulu di variabel), dan perbandingan urutan string (`is less than`).
 - Operasi folder dan hapus file.
 - Pola bersarang atau pola literal di `match` (mis. `some(some(x))`, `case 0:`), `match` sebagai ekspresi, operator perambatan galat (`?`), tipe galat buatan sendiri (`Result[T, E]`), `map`, dan `and_then`.
-- Operasi list lain: hapus di indeks tertentu, urut, cari (`contains`), potong (`slice`). `append` dan `pop` hanya menerima nama variabel, bukan `xs[i]`.
+- Operasi list lain: urut (`sort`), balik (`reverse`), dan gabung (`extend`). `append`, `pop`, `remove_at`, dan `insert_at` menerima `nama` atau `nama[i]`, tetapi tidak elemen `Array` yang berisi list.
 - Konversi tipe eksplisit antara `i32` dan `f32`.
 - Fungsi sebagai nilai, closure, struct, dan modul bawaan. Baris `use ml` hanya mencatat nama modul.
 
@@ -1067,7 +1092,8 @@ CI (GitHub Actions) menjalankan ketiganya, lalu menjalankan semua program di `ex
 | 15 | `List[T]`, `[]`, `append`, `split`, `join`, `lines`, `read_lines`, `write_lines` | selesai |
 | 16 | `Option[T]`, `Result[T]`, `some`/`none`/`ok`/`fail`, `unwrap`, `try_...`, `first`/`last`/`pop` | selesai |
 | 17 | `match` / `case` untuk `Option` dan `Result`, dengan pemeriksaan kelengkapan | selesai |
-| 18 | `remove_at`, `insert_at`, `contains`, `index_of`, `slice`; `append` / `pop` pada `xs[i]` | tahap selanjutnya |
+| 18 | `remove_at`, `insert_at`, `contains`, `index_of`, `slice`; `append`/`pop` pada `xs[i]` | selesai |
+| 19 | `sort`, `reverse`, `sorted`, `reversed`, `extend`; `Array[List[T]`, `N]` | tahap selanjutnya |
 
 ## Lisensi
 

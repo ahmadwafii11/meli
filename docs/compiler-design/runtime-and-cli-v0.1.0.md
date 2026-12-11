@@ -132,6 +132,13 @@ Operan dan argumen fungsi dievaluasi dari kiri ke kanan. Nilai sebuah deklarasi 
 - **`join(list, sep)`** menggabung; hasil dibatasi 16 MB (`StringTooLong`).
 - **`read_lines(path)`** sama dengan `lines(read_file(path))` (batas 16 MB). **`write_lines(path, list)`** menulis tiap elemen diikuti `\n`, menimpa file; list kosong menghasilkan file kosong.
 
+### 5.8c-2. Operasi list lain
+
+- Target yang diubah dievaluasi sebagai tempat: indeks dihitung dari kiri ke kanan, lalu argumen lain, lalu list diubah di tempat (`Scope::update`, `Rc::make_mut` di tiap tingkat), sehingga salinan lain tidak ikut berubah. Indeks luar yang salah adalah `IndexOutOfBounds`.
+- `remove_at` dan `insert_at` memakai indeks `0..length` dan `0..=length`; di luar itu `IndexOutOfBounds` (list tidak berubah). `try_remove_at` mengubah kegagalan itu menjadi `none`. `insert_at` pada list penuh adalah `ListTooLong`.
+- `contains` dan `index_of` memakai kesamaan nilai yang sama dengan `is equal to`; `contains` pada `String` mencari substring (string kosong selalu ada).
+- `slice(x, a, b)` memerlukan `0 <= a <= b <= length` (karakter untuk `String`); selain itu `InvalidSlice`. Hasilnya salinan baru.
+
 ### 5.8d. Option dan Result
 
 - Dua varian `Value`: `Option(Option<Box<Value>>)` dan `Result(Result<Box<Value>, String>)`. Semantik nilai; `==`/`!=` membandingkan isi.

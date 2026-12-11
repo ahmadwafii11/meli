@@ -51,6 +51,11 @@ pub enum SemanticErrorKind {
     PopTargetNotVariable,
     PopFromImmutable { name: String },
 
+    // `remove_at`, `try_remove_at` or `insert_at` on something that is not a `var` list.
+    MutationTargetNotVariable { function: &'static str },
+    MutateImmutable { function: &'static str, name: String }, 
+    NotComparableElements { found: Type }, //  // `contains`, `index_of` on a list whose elements cannot be compared.
+
     AppendTargetNotVariable, // `append(xs, v)` where `xs` is not the name of a `var`.
     AppendToImmutable { name: String },
     InvalidElementType { found: Type }, // An array of ranges, which are not stored.
@@ -139,6 +144,9 @@ impl fmt::Display for SemanticErrorKind {
             SemanticErrorKind::UnreachableCase => write!(f, "this case can never run because an earlier case already covers it"),
             SemanticErrorKind::ExpectedKind { needs, found } => write!(f, "expected {needs}, found {found}"),
             SemanticErrorKind::NeedsKnownType { function, example } => write!(f, "`{function}` needs a known type; give it one where it is used, as in `{example}`"),
+            SemanticErrorKind::MutationTargetNotVariable { function } => write!(f, "`{function}` needs a `var` list as its first argument, as in `{function}(xs, ...)` or {function}(rows[0], ...)"),
+            SemanticErrorKind::MutateImmutable { function, name } => write!(f, "cannot use `{function}` in `{name}` because it is not a variable declared with `var`"),
+            SemanticErrorKind::NotComparableElements { found } => write!(f, "the elements of {found} cannot be compared with `is equal to`"),
             SemanticErrorKind::PopTargetNotVariable => write!(f, "`pop` needs the name of a `var` list, as in `pop(xs)`"),
             SemanticErrorKind::PopFromImmutable { name } => write!(f, "cannot pop from `{name}` because it is not a variable declared with `var`"),
             SemanticErrorKind::ExpectedList { found } => write!(f, "`append` needs a List, found {found}"),

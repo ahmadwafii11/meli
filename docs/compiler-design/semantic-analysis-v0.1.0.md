@@ -123,6 +123,28 @@ Semua argumennya `String`; tipe lain adalah `ArgumentTypeMismatch`. Jumlah argum
 - `append(xs, v)`: pernyataan (hasilnya `nothing`). Argumen pertama harus nama variabel `var` (`AppendTargetNotVariable` untuk ekspresi lain, `AppendToImmutable` untuk `let`, parameter, variabel loop, dan konstanta), harus bertipe `List` (`ExpectedList`), dan `v` harus bertipe elemen (`ArgumentTypeMismatch`). Pemeriksaan `var` dilakukan name resolution, hanya bila `append` masih fungsi bawaan (program boleh menyembunyikannya).
 - `split(String, String) -> List[String]`, `join(List[String], String) -> String`, `lines(String) -> List[String]`, `read_lines(String) -> List[String]`, `write_lines(String, List[String])` (tanpa hasil).
 
+### 7.1.1c-2. Operasi list lain
+
+- `remove_at(xs, i) -> T`, `try_remove_at(xs, i) -> Option[T]`, `insert_at(xs, i, v)` (tanpa hasil): `xs` harus `List` (`ExpectedKind`), `i` bertipe `i32` dan `v` bertipe elemen (`ArgumentTypeMismatch`).
+- `contains(x, v) -> bool`, `index_of(xs, v) -> Option[i32]`: `x` adalah `List`, `Array` atau (hanya `contains`) `String` dengan `v` bertipe `String`. Tipe elemen harus dapat dibandingkan (`NotComparableElements`).
+- `slice(x, a, b)`: `List[T]` atau `Array[T, N]` memberi `List[T]`, `String` memberi `String`; `a` dan `b` bertipe `i32`.
+- Target yang diubah (`append`, `pop`, `remove_at`, `try_remove_at`, `insert_at`) adalah tempat: `xs` atau `xs[i][j]...` dengan akar variabel `var`. Bukan tempat (misalnya hasil panggilan) adalah `AppendTargetNotVariable`, `PopTargetNotVariable`, atau `MutationTargetNotVariable`; akar yang bukan `var` adalah `AppendToImmutable`, `PopFromImmutable`, atau `MutateImmutable`. Nama di dalam indeks ikut diperiksa name resolution.
+
+### 7.1.1c-3. Urut, balik, gabung
+
+- `sort(xs)`, `reverse(xs)`, `extend(xs, ys)`: pernyataan tanpa hasil; `xs` adalah tempat dengan akar `var` bertipe `List` (aturan target sama dengan 7.1.1c-2). `sort` menuntut elemen `i32`, `f32`, `String`, atau `char` (`NotSortableElements`); `reverse` menerima elemen apa pun.
+- `sorted(x)` dan `reversed(x) -> List[T]` menerima `List` atau `Array` dan tidak mengubah argumennya; `sorted` menuntut elemen yang dapat diurut.
+- `extend`: `ys` diperiksa terhadap `List[T]` (jadi literal `[...]` dan `[]` sah) atau berupa `Array[T, N]`; selain itu `ArgumentTypeMismatch`.
+- Literal array yang tipe harapannya `Array[E, N]` dengan `E` berupa `List`, `Option`, `Result` (atau array dari itu) diperiksa per elemen terhadap `E`, sehingga `Array[List[i32], 2] be [[1], []]` sah. Panjang literal harus sama dengan `N`.
+
+### 7.1.1c-4. Fungsi sebagai nilai (Tahap 20)
+
+- `Type::Function(parameters, result)`, ditulis `Function[A, B -> R]`. Dua tipe fungsi cocok bila jumlah parameter sama, tiap parameter cocok, dan hasilnya cocok. Tipe fungsi tidak dapat dibandingkan (`InvalidOperandType` pada `is equal to`) dan tidak dapat diindeks.
+- Nama fungsi yang didefinisikan program (bukan fungsi bawaan) adalah ekspresi bertipe fungsi; fungsi bawaan adalah `NotAValue`, fungsi tanpa `returns` adalah `FunctionWithoutResult`. Variabel lokal atau parameter bernama sama menutupinya.
+- Pemanggilan: name resolution menerima panggilan ke variabel (tipenya baru diketahui checker). Callee bertipe fungsi diperiksa seperti fungsi biasa (jumlah argumen `WrongArgumentCount`, tipe `ArgumentTypeMismatch`); tipe lain adalah `ExpressionNotCallable`. Callee boleh ekspresi (`fs[0](3)`, `pick()(7)`).
+- `sort_by(xs, key)`, `sorted_by(x, key)`: `key` harus `Function[T -> K]` dengan `K` salah satu dari `i32`, `f32`, `String`, `char` (`InvalidKeyFunction`). `sort_with(xs, compare)`, `sorted_with(x, compare)`: `compare` harus `Function[T, T -> i32]` (`ArgumentTypeMismatch`). `sort_by`/`sort_with` memakai aturan target yang sama dengan `sort`.
+- `sum(x)` menerima juga `List`/`Array` dari `i32` (hasil `i32`) atau `f32` (hasil `f32`). `min(x)`, `max(x) -> Option[T]` untuk elemen yang dapat diurut (`NotSortableElements`). `count(x, v) -> i32` (juga `count(String, String)`) dan `unique(x) -> List[T]` menuntut elemen yang dapat dibandingkan (`NotComparableElements`).
+
 ### 7.1.1d. Option dan Result
 
 - `Option[T]` dan `Result[T]` mengambil tepat satu tipe (`InvalidTypeArguments` untuk yang lain, termasuk `Result[T, E]`). Pesan kegagalan `Result` selalu `String`. Keduanya cocok bila tipe isinya cocok, dan tidak saling menggantikan.
@@ -226,6 +248,8 @@ Tipe: `TypeMismatch`, `UnknownType`, `UnsupportedType`, `UnsupportedFeature`, `I
 String: `NotConvertibleToText`.
 
 List: `ExpectedList`, `AppendTargetNotVariable`, `AppendToImmutable`.
+
+List (Tahap 18-20): `MutationTargetNotVariable`, `MutateImmutable`, `NotComparableElements`, `NotSortableElements`, `InvalidKeyFunction`, `FunctionWithoutResult`.
 
 Option dan Result: `ExpectedKind`, `NeedsKnownType`, `PopTargetNotVariable`, `PopFromImmutable`.
 

@@ -268,11 +268,7 @@ fn test_append_needs_a_var() {
 }
 
 #[test]
-fn test_append_needs_a_name() {
-    assert_eq!(
-        type_errors("var a: List[List[i32]] be [[]]\nappend(a[0], 1)\n"),
-        vec![SemanticErrorKind::AppendTargetNotVariable]
-    );
+fn test_append_needs_a_list_variable() {
     assert_eq!(
         type_errors("append([1], 1)\n"),
         vec![SemanticErrorKind::AppendTargetNotVariable]

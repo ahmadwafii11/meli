@@ -95,9 +95,15 @@ enum ValueFunction {
     First,
     Last,
     Pop,
+    RemoveAt,
+    TryRemoveAt,
+    InsertAt,
+    Contains,
+    IndexOf,
+    Slice,
 }
 
-const VALUE_FUNCTIONS: [(&str, ValueFunction); 22] = [
+const VALUE_FUNCTIONS: [(&str, ValueFunction); 28] = [
     ("some", ValueFunction::Present),
     ("none", ValueFunction::Absent),
     ("ok", ValueFunction::Success),
@@ -120,6 +126,12 @@ const VALUE_FUNCTIONS: [(&str, ValueFunction); 22] = [
     ("first", ValueFunction::First),
     ("last", ValueFunction::Last),
     ("pop", ValueFunction::Pop),
+    ("remove_at", ValueFunction::RemoveAt),
+    ("try_remove_at", ValueFunction::TryRemoveAt),
+    ("insert_at", ValueFunction::InsertAt),
+    ("contains", ValueFunction::Contains),
+    ("index_of", ValueFunction::IndexOf),
+    ("slice", ValueFunction::Slice),
 ];
 
 impl ValueFunction {
@@ -1386,6 +1398,9 @@ impl Checker {
                 &[string(), lines()],
                 result(Type::Bool),
             ),
+            RemoveAt | TryRemoveAt | InsertAt | Contains | IndexOf | Slice => {
+                self.check_list_operation(function, call)
+            }
             First | Last | Pop => {
                 let found = self.single_argument(call);
 
@@ -1403,6 +1418,152 @@ impl Checker {
 
                         Type::Error
                     }
+                }
+            }
+        }
+    }
+
+    // An integer argument of a built-in (an index or a bound).
+    fn check_integer_argument(&mut self, function: &str, call: &FunctionCall, position: usize) {
+        let argument = &call.arguments[position - 1];
+        let found = self.check_against(argument, &Type::I32);
+
+        if !Type::I32.matches(&found) {
+            self.error(
+                SemanticErrorKind::ArgumentTypeMismatch {
+                    function: function.to_string(),
+                    position,
+                    expected: Type::I32,
+                    found,
+                },
+                argument.span(),
+            );
+        }
+    }
+
+    // `remove_at`, `try_remove_at`, `insert_at`, `contains`, `index_of` and `slice`.
+    fn check_list_operation(&mut self, function: ValueFunction, call: &FunctionCall) -> Type {
+        use ValueFunction::*;
+
+        let name = match function {
+            RemoveAt => "remove_at",
+            TryRemoveAt => "try_remove_at",
+            InsertAt => "insert_at",
+            Contains => "contains",
+            IndexOf => "index_of",
+            _ => "slice",
+        };
+        let found = self.value_type(&call.arguments[0]);
+        let first_span = call.arguments[0].span();
+
+        // The element type of a List, or of an Array when the function reads only.
+        let reads_only = matches!(function, Contains | IndexOf | Slice);
+        let element = match &found {
+            Type::List(element) => Some((**element).clone()),
+            Type::Array(element, _) if reads_only => Some((**element).clone()),
+            _ => None,
+        };
+
+        let is_text = found == Type::String && matches!(function, Contains | Slice);
+
+        if element.is_none() && !is_text {
+            if !found.is_error() {
+                self.error(
+                    SemanticErrorKind::ExpectedKind {
+                        needs: if reads_only {
+                            "a List or an Array"
+                        } else {
+                            "a List"
+                        },
+                        found: found.clone(),
+                    },
+                    first_span,
+                );
+            }
+
+            // Still check the other arguments, so that their own mistakes are reported.
+            for argument in &call.arguments[1..] {
+                self.value_type(argument);
+            }
+
+            return match function {
+                Contains => Type::Bool,
+                InsertAt => Type::Unit,
+                _ => Type::Error,
+            };
+        }
+
+        match function {
+            RemoveAt | TryRemoveAt => {
+                self.check_integer_argument(name, call, 2);
+                let element = element.unwrap_or(Type::Error);
+
+                if function == RemoveAt {
+                    element
+                } else {
+                    Type::Option(Box::new(element))
+                }
+            }
+            InsertAt => {
+                self.check_integer_argument(name, call, 2);
+                let element = element.unwrap_or(Type::Error);
+                let value = &call.arguments[2];
+                let given = self.check_against(value, &element);
+
+                if !element.matches(&given) {
+                    self.error(
+                        SemanticErrorKind::ArgumentTypeMismatch {
+                            function: name.to_string(),
+                            position: 3,
+                            expected: element,
+                            found: given,
+                        },
+                        value.span(),
+                    );
+                }
+
+                Type::Unit
+            }
+            Contains | IndexOf => {
+                let wanted = element.clone().unwrap_or(Type::String);
+
+                if element.is_some() && !wanted.is_comparable() {
+                    self.error(
+                        SemanticErrorKind::NotComparableElements {
+                            found: found.clone(),
+                        },
+                        first_span,
+                    );
+                }
+
+                let value = &call.arguments[1];
+                let given = self.check_against(value, &wanted);
+
+                if !wanted.matches(&given) {
+                    self.error(
+                        SemanticErrorKind::ArgumentTypeMismatch {
+                            function: name.to_string(),
+                            position: 2,
+                            expected: wanted,
+                            found: given,
+                        },
+                        value.span(),
+                    );
+                }
+
+                if function == Contains {
+                    Type::Bool
+                } else {
+                    Type::Option(Box::new(Type::I32))
+                }
+            }
+            _ => {
+                self.check_integer_argument(name, call, 2);
+                self.check_integer_argument(name, call, 3);
+
+                match element {
+                    Some(element) => Type::List(Box::new(element)),
+                    None => Type::String,
                 }
             }
         }

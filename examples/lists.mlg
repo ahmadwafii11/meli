@@ -40,3 +40,26 @@ repeat for each r in 1..4:
     append(table, row_values)
 
 show table
+
+# Change an inner list in place: append, pop, remove_at and insert_at accept rows[i].
+append(table[0], 100)
+show remove_at(table[1], 0)
+show table
+
+# Remove, insert, search and cut.
+var items: List[String] be ["a", "b", "c", "d"]
+
+show remove_at(items, 1)
+insert_at(items, 0, "z")
+show items
+show contains(items, "c")
+
+match index_of(items, "d"):
+    case some(position):
+        show f"d is at {position}"
+    case none:
+        show "d is missing"
+
+show slice(items, 1, 3)
+show slice("hello world", 6, 11)
+show try_remove_at(items, 10)

@@ -29,6 +29,28 @@ impl Expression {
             Expression::Interpolated(node) => node.span,
         }
     }
+
+    // `xs` or `xs[i][j]`: the variable at the root and the index expressions, outermost first. 
+    // None when the expression is not such a place (a call, a literal, ...).
+    pub fn as_place(&self) -> Option<(&Identifier, Vec<&Expression>)> {
+        let mut indices = Vec::new();
+        let mut current = self;
+
+        loop {
+            match current {
+                Expression::Identifier(root) => {
+                    indices.reverse();
+
+                    return Some((root, indices));
+                }
+                Expression::Index(node) => {
+                    indices.push(node.index.as_ref());
+                    current = node.target.as_ref();
+                }
+                _ => return None,
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -137,8 +159,7 @@ pub struct InterpolatedString {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum StringPart {
-    // Already decoded: escapes are resolved and `{{` is `{`.
-    Text(String),
+pub enum StringPart {    
+    Text(String), // Already decoded: escapes are resolved and `{{` is `{`.
     Expression(Expression),
 }
