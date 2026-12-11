@@ -106,9 +106,17 @@ enum ValueFunction {
     Sorted,
     Reversed,
     Extend,
+    SortBy,
+    SortedBy,
+    SortWith,
+    SortedWith,
+    Min,
+    Max,
+    Count,
+    Unique,
 }
 
-const VALUE_FUNCTIONS: [(&str, ValueFunction); 33] = [
+const VALUE_FUNCTIONS: [(&str, ValueFunction); 41] = [
     ("some", ValueFunction::Present),
     ("none", ValueFunction::Absent),
     ("ok", ValueFunction::Success),
@@ -142,6 +150,14 @@ const VALUE_FUNCTIONS: [(&str, ValueFunction); 33] = [
     ("sorted", ValueFunction::Sorted),
     ("reversed", ValueFunction::Reversed),
     ("extend", ValueFunction::Extend),
+    ("sort_by", ValueFunction::SortBy),
+    ("sorted_by", ValueFunction::SortedBy),
+    ("sort_with", ValueFunction::SortWith),
+    ("sorted_with", ValueFunction::SortedWith),
+    ("min", ValueFunction::Min),
+    ("max", ValueFunction::Max),
+    ("count", ValueFunction::Count),
+    ("unique", ValueFunction::Unique),
 ];
 
 impl ValueFunction {
@@ -257,6 +273,16 @@ impl Checker {
                     Type::Error
                 }
             },
+            TypeExpression::Function(function) => {
+                let parameters = function
+                    .parameters
+                    .iter()
+                    .map(|parameter| self.resolve_type(parameter))
+                    .collect();
+                let result = self.resolve_type(&function.result);
+
+                Type::Function(parameters, Box::new(result))
+            }
             TypeExpression::Generic(generic) if generic.name == "Array" => {
                 self.resolve_array_type(generic)
             }
@@ -799,7 +825,21 @@ impl Checker {
             Expression::Identifier(node) => match self.scopes.lookup(&node.name) {
                 Some(lookup) => match lookup.symbol {
                     Entry::Value(ty) => ty,
-                    Entry::Function { .. } | Entry::Builtin(_) | Entry::Module => {
+                    Entry::Function { params, ret } => {
+                        if ret == Type::Unit {
+                            self.error(
+                                SemanticErrorKind::FunctionWithoutResult {
+                                    name: node.name.clone(),
+                                },
+                                node.span,
+                            );
+
+                            Type::Error
+                        } else {
+                            Type::Function(params, Box::new(ret))
+                        }
+                    }
+                    Entry::Builtin(_) | Entry::Module => {
                         self.error(
                             SemanticErrorKind::NotAValue {
                                 name: node.name.clone(),
@@ -1156,11 +1196,16 @@ impl Checker {
                     Entry::Builtin(builtin) => {
                         return self.check_builtin_call(builtin, call);
                     }
+                    Entry::Value(Type::Function(params, ret)) => {
+                        Some((callee.name.clone(), params, *ret))
+                    }
                     Entry::Value(found) => {
-                        self.error(
-                            SemanticErrorKind::ExpressionNotCallable { found },
-                            callee.span,
-                        );
+                        if !found.is_error() {
+                            self.error(
+                                SemanticErrorKind::ExpressionNotCallable { found },
+                                callee.span,
+                            );
+                        }
                         None
                     }
                     Entry::Module => {
@@ -1175,18 +1220,19 @@ impl Checker {
                 },
                 None => None,
             },
-            other => {
-                let found = self.value_type(other);
+            other => match self.value_type(other) {
+                Type::Function(params, ret) => Some(("a function value".to_string(), params, *ret)),
+                found => {
+                    if !found.is_error() {
+                        self.error(
+                            SemanticErrorKind::ExpressionNotCallable { found },
+                            other.span(),
+                        );
+                    }
 
-                if !found.is_error() {
-                    self.error(
-                        SemanticErrorKind::ExpressionNotCallable { found },
-                        other.span(),
-                    );
+                    None
                 }
-
-                None
-            }
+            },
         };
 
         let params_known = callee.as_ref().map(|(_, params, _)| params.clone());
@@ -1205,6 +1251,20 @@ impl Checker {
         let Some((name, params, ret)) = callee else {
             return Type::Error;
         };
+
+        // The resolver counts the arguments of a declared function; a function value is only known here.
+        if params.len() != call.arguments.len()
+            && !matches!(call.callee.as_ref(), Expression::Identifier(c) if self.is_declared_function(&c.name))
+        {
+            self.error(
+                SemanticErrorKind::WrongArgumentCount {
+                    name: name.clone(),
+                    expected: params.len(),
+                    found: call.arguments.len(),
+                },
+                call.span,
+            );
+        }
 
         // A wrong number of arguments is a name-resolution error; compare the ones present.
         for (index, ((expected, found), argument)) in params
@@ -1227,6 +1287,13 @@ impl Checker {
         }
 
         ret
+    }
+
+    fn is_declared_function(&self, name: &str) -> bool {
+        matches!(
+            self.scopes.lookup(name).map(|lookup| lookup.symbol),
+            Some(Entry::Function { .. })
+        )
     }
 
     fn check_builtin_call(&mut self, builtin: Builtin, call: &FunctionCall) -> Type {
@@ -1263,12 +1330,20 @@ impl Checker {
             }
             Builtin::Sum => match self.single_argument(call) {
                 Type::Tensor(_) => Type::F32,
+                Type::List(element) | Type::Array(element, _)
+                    if matches!(*element, Type::I32 | Type::F32 | Type::Error) =>
+                {
+                    match *element {
+                        Type::I32 => Type::I32,
+                        _ => Type::F32,
+                    }
+                }
                 Type::Error => Type::F32,
                 other => {
                     self.error(
                         SemanticErrorKind::ExpectedTensor {
                             found: other,
-                            needs: "a tensor",
+                            needs: "a tensor, or a list of i32 or f32",
                         },
                         call.arguments[0].span(),
                     );
@@ -1425,6 +1500,10 @@ impl Checker {
             RemoveAt | TryRemoveAt | InsertAt | Contains | IndexOf | Slice => {
                 self.check_list_operation(function, call)
             }
+            SortBy | SortedBy | SortWith | SortedWith => {
+                self.check_ordering_function(function, call)
+            }
+            Min | Max | Count | Unique => self.check_statistics(function, call),
             Sort | Reverse | Sorted | Reversed | Extend => {
                 self.check_sequence_operation(function, call)
             }
@@ -1465,6 +1544,174 @@ impl Checker {
                 },
                 argument.span(),
             );
+        }
+    }
+
+    // `sort_by`, `sorted_by`, `sort_with` and `sorted_with`.
+    fn check_ordering_function(&mut self, function: ValueFunction, call: &FunctionCall) -> Type {
+        use ValueFunction::*;
+
+        let copies = matches!(function, SortedBy | SortedWith);
+        let name = match function {
+            SortBy => "sort_by",
+            SortedBy => "sorted_by",
+            SortWith => "sort_with",
+            _ => "sorted_with",
+        };
+        let found = self.value_type(&call.arguments[0]);
+        let given = self.value_type(&call.arguments[1]);
+        let element = match &found {
+            Type::List(element) => (**element).clone(),
+            Type::Array(element, _) if copies => (**element).clone(),
+            other => {
+                if !other.is_error() {
+                    self.error(
+                        SemanticErrorKind::ExpectedKind {
+                            needs: if copies {
+                                "a List or an Array"
+                            } else {
+                                "a List"
+                            },
+                            found: other.clone(),
+                        },
+                        call.arguments[0].span(),
+                    );
+                }
+
+                return if copies { Type::Error } else { Type::Unit };
+            }
+        };
+        let span = call.arguments[1].span();
+
+        if !given.is_error() {
+            if matches!(function, SortBy | SortedBy) {
+                let fits = matches!(
+                    &given,
+                    Type::Function(parameters, result)
+                        if parameters.len() == 1
+                            && element.matches(&parameters[0])
+                            && matches!(**result, Type::I32 | Type::F32 | Type::String | Type::Char | Type::Error)
+                );
+
+                if !fits {
+                    self.error(
+                        SemanticErrorKind::InvalidKeyFunction {
+                            function: name,
+                            element: element.clone(),
+                            found: given,
+                        },
+                        span,
+                    );
+                }
+            } else {
+                let expected =
+                    Type::Function(vec![element.clone(), element.clone()], Box::new(Type::I32));
+
+                if !expected.matches(&given) {
+                    self.error(
+                        SemanticErrorKind::ArgumentTypeMismatch {
+                            function: name.to_string(),
+                            position: 2,
+                            expected,
+                            found: given,
+                        },
+                        span,
+                    );
+                }
+            }
+        }
+
+        if copies {
+            Type::List(Box::new(element))
+        } else {
+            Type::Unit
+        }
+    }
+
+    // `min`, `max`, `count` and `unique`.
+    fn check_statistics(&mut self, function: ValueFunction, call: &FunctionCall) -> Type {
+        use ValueFunction::*;
+
+        let found = self.value_type(&call.arguments[0]);
+        let element = match &found {
+            Type::List(element) | Type::Array(element, _) => Some((**element).clone()),
+            _ => None,
+        };
+        let is_text = found == Type::String && function == Count;
+
+        if element.is_none() && !is_text {
+            if !found.is_error() {
+                self.error(
+                    SemanticErrorKind::ExpectedKind {
+                        needs: if function == Count {
+                            "a List, an Array or a String"
+                        } else {
+                            "a List or an Array"
+                        },
+                        found: found.clone(),
+                    },
+                    call.arguments[0].span(),
+                );
+            }
+
+            if function == Count {
+                self.value_type(&call.arguments[1]);
+            }
+
+            return match function {
+                Count => Type::I32,
+                Unique => Type::Error,
+                _ => Type::Option(Box::new(Type::Error)),
+            };
+        }
+
+        let element = element.unwrap_or(Type::String);
+
+        match function {
+            Min | Max => {
+                if !matches!(
+                    element,
+                    Type::I32 | Type::F32 | Type::String | Type::Char | Type::Error
+                ) {
+                    self.error(
+                        SemanticErrorKind::NotSortableElements { found },
+                        call.arguments[0].span(),
+                    );
+                }
+
+                Type::Option(Box::new(element))
+            }
+            _ => {
+                if !is_text && !element.is_comparable() {
+                    self.error(
+                        SemanticErrorKind::NotComparableElements {
+                            found: found.clone(),
+                        },
+                        call.arguments[0].span(),
+                    );
+                }
+
+                if function == Unique {
+                    return Type::List(Box::new(element));
+                }
+
+                let value = &call.arguments[1];
+                let given = self.check_against(value, &element);
+
+                if !element.matches(&given) {
+                    self.error(
+                        SemanticErrorKind::ArgumentTypeMismatch {
+                            function: "count".to_string(),
+                            position: 2,
+                            expected: element,
+                            found: given,
+                        },
+                        value.span(),
+                    );
+                }
+
+                Type::I32
+            }
         }
     }
 
@@ -2025,8 +2272,7 @@ fn pattern_binding_name(kind: &PatternKind) -> Option<&str> {
     }
 }
 
-// True for a type whose literals need the expected type to be known: `List`, `Option` and
-// `Result`, or an array of them.
+// True for a type whose literals need the expected type to be known: `List`, `Option` and `Result`, or an array of them.
 fn holds_container(ty: &Type) -> bool {
     match ty {
         Type::List(_) | Type::Option(_) | Type::Result(_) => true,

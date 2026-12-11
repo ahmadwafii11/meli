@@ -15,6 +15,7 @@ pub enum Type {
     Result(Box<Type>), // `Result[T]`: a value of type T, or a failure with a message (a String).
     Unit, // The result of a function without `returns`. It is not a value.
     Range, // The value of a range such as `0..10`.
+    Function(Vec<Type>, Box<Type>), // `Function[A, B -> R`: a named function used as a value.
     Error, // A type that could not be determined because of an earlier error. It matches everything so one mistake is reported only once.
 }
 
@@ -35,6 +36,9 @@ impl Type {
             (Type::Array(a, n), Type::Array(b, m)) => n == m && a.matches(b),
             (Type::List(a), Type::List(b)) => a.matches(b),
             (Type::Tensor(a), Type::Tensor(b)) => a == b,
+            (Type::Function(a, ra), Type::Function(b, rb)) => {
+                a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.matches(y) && ra.matches(rb))
+            }
             (a, b) => a == b,
         }
     }
@@ -45,7 +49,7 @@ impl Type {
             Type::I32 | Type::F32 | Type::Bool | Type::String | Type::Char | Type::Error => true,
             Type::Array(element, _) | Type::List(element) | Type::Option(element) | Type::Result(element)  => element.is_comparable(),
             Type::Tensor(_) => true,
-            Type::Unit | Type::Range => false,
+            Type::Unit | Type::Range | Type::Function(..) => false,
         }
     }
 }
@@ -70,6 +74,11 @@ impl fmt::Display for Type {
                 }
 
                 write!(f, "]")
+            }
+            Type::Function(parameters, result) => {
+                let parameters: Vec<String> = parameters.iter().map(|p| p.to_string()).collect();
+
+                write!(f, "Function[{} -> {result}]", parameters.join(", "))
             }
             Type::Unit => write!(f, "nothing"),
             Type::Range => write!(f, "a range"),

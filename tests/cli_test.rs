@@ -282,6 +282,7 @@ fn test_examples_pass_check_and_run() {
         "strings.mlg",
         "lists.mlg",
         "options.mlg",
+        "functions.mlg",
     ] {
         let path = example(name);
 

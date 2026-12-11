@@ -137,6 +137,14 @@ Semua argumennya `String`; tipe lain adalah `ArgumentTypeMismatch`. Jumlah argum
 - `extend`: `ys` diperiksa terhadap `List[T]` (jadi literal `[...]` dan `[]` sah) atau berupa `Array[T, N]`; selain itu `ArgumentTypeMismatch`.
 - Literal array yang tipe harapannya `Array[E, N]` dengan `E` berupa `List`, `Option`, `Result` (atau array dari itu) diperiksa per elemen terhadap `E`, sehingga `Array[List[i32], 2] be [[1], []]` sah. Panjang literal harus sama dengan `N`.
 
+### 7.1.1c-4. Fungsi sebagai nilai (Tahap 20)
+
+- `Type::Function(parameters, result)`, ditulis `Function[A, B -> R]`. Dua tipe fungsi cocok bila jumlah parameter sama, tiap parameter cocok, dan hasilnya cocok. Tipe fungsi tidak dapat dibandingkan (`InvalidOperandType` pada `is equal to`) dan tidak dapat diindeks.
+- Nama fungsi yang didefinisikan program (bukan fungsi bawaan) adalah ekspresi bertipe fungsi; fungsi bawaan adalah `NotAValue`, fungsi tanpa `returns` adalah `FunctionWithoutResult`. Variabel lokal atau parameter bernama sama menutupinya.
+- Pemanggilan: name resolution menerima panggilan ke variabel (tipenya baru diketahui checker). Callee bertipe fungsi diperiksa seperti fungsi biasa (jumlah argumen `WrongArgumentCount`, tipe `ArgumentTypeMismatch`); tipe lain adalah `ExpressionNotCallable`. Callee boleh ekspresi (`fs[0](3)`, `pick()(7)`).
+- `sort_by(xs, key)`, `sorted_by(x, key)`: `key` harus `Function[T -> K]` dengan `K` salah satu dari `i32`, `f32`, `String`, `char` (`InvalidKeyFunction`). `sort_with(xs, compare)`, `sorted_with(x, compare)`: `compare` harus `Function[T, T -> i32]` (`ArgumentTypeMismatch`). `sort_by`/`sort_with` memakai aturan target yang sama dengan `sort`.
+- `sum(x)` menerima juga `List`/`Array` dari `i32` (hasil `i32`) atau `f32` (hasil `f32`). `min(x)`, `max(x) -> Option[T]` untuk elemen yang dapat diurut (`NotSortableElements`). `count(x, v) -> i32` (juga `count(String, String)`) dan `unique(x) -> List[T]` menuntut elemen yang dapat dibandingkan (`NotComparableElements`).
+
 ### 7.1.1d. Option dan Result
 
 - `Option[T]` dan `Result[T]` mengambil tepat satu tipe (`InvalidTypeArguments` untuk yang lain, termasuk `Result[T, E]`). Pesan kegagalan `Result` selalu `String`. Keduanya cocok bila tipe isinya cocok, dan tidak saling menggantikan.
@@ -241,7 +249,7 @@ String: `NotConvertibleToText`.
 
 List: `ExpectedList`, `AppendTargetNotVariable`, `AppendToImmutable`.
 
-List (Tahap 18-19): `MutationTargetNotVariable`, `MutateImmutable`, `NotComparableElements`, `NotSortableElements`.
+List (Tahap 18-20): `MutationTargetNotVariable`, `MutateImmutable`, `NotComparableElements`, `NotSortableElements`, `InvalidKeyFunction`, `FunctionWithoutResult`.
 
 Option dan Result: `ExpectedKind`, `NeedsKnownType`, `PopTargetNotVariable`, `PopFromImmutable`.
 

@@ -820,6 +820,16 @@ pub enum TypeArgument {
 }
 ```
 
+Sejak Tahap 20 ada varian ketiga, `TypeExpression::Function(FunctionType)`, untuk `Function[A, B -> R]`:
+
+```rust
+pub struct FunctionType {
+    pub parameters: Vec<TypeExpression>,
+    pub result: Box<TypeExpression>,
+    pub span: Span,
+}
+```
+
 `TypeArgument` memungkinkan argumen generic berupa tipe maupun dimensi integer. Tidak ada varian `Array` khusus: `Array` adalah nama generic biasa, sama seperti `List`, `Option`, `Result`, dan `Tensor`.
 
 Contoh tipe yang direncanakan:

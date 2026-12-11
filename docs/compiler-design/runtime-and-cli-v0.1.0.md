@@ -146,6 +146,12 @@ Operan dan argumen fungsi dievaluasi dari kiri ke kanan. Nilai sebuah deklarasi 
 - `sorted` dan `reversed` membuat list baru dari list atau array.
 - `Array[List[T], N]` memakai representasi yang sama (`Value::Array` bersarang); `append(a[i], v)` mengubah list ke-`i` di tempat dan tidak mengubah salinan `a`.
 
+### 5.8c-4. Fungsi sebagai nilai (Tahap 20)
+
+- `Value::Function(name)` menyimpan hanya nama. Karena semua fungsi didefinisikan di tingkat atas, pemanggilan mencari definisinya lewat `Scope::get_function`, yang melewati variabel bernama sama. Memanggil nilai fungsi dan fungsi bernama memakai jalur yang sama (`call_function`), termasuk batas kedalaman 1000. `show` mencetak `<function nama>`.
+- `sort_by` menghitung kunci tiap elemen sekali, lalu mengurutkan stabil menurut kunci (f32: `NaN` terakhir). `sort_with` memakai merge sort buatan sendiri yang stabil dan tidak panic bila pembanding tidak konsisten (hasil urutannya saja yang tidak bermakna); error runtime di dalam fungsi menghentikan pengurutan dan list tidak berubah. Versi di tempat mengurutkan salinan lalu menuliskannya kembali, karena fungsi pengguna berjalan di tengah pengurutan.
+- `sum` list `i32` memakai penjumlahan bertanda dengan `IntegerOverflow`. `sum` list kosong adalah `EmptySum`: interpreter tidak membawa tipe, jadi tidak dapat memilih antara `0` dan `0.0`. `min`/`max` mengabaikan `NaN` kecuali semua `NaN`. `count(String, "")` adalah `EmptySearch`. `unique` membandingkan dengan kesamaan nilai (kuadratik; `NaN` tidak sama dengan `NaN`, jadi semua `NaN` dipertahankan).
+
 ### 5.8d. Option dan Result
 
 - Dua varian `Value`: `Option(Option<Box<Value>>)` dan `Result(Result<Box<Value>, String>)`. Semantik nilai; `==`/`!=` membandingkan isi.

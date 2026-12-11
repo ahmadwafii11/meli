@@ -465,13 +465,15 @@ define function outer() returns i32:
 }
 
 #[test]
-fn test_function_is_not_a_value() {
+fn test_a_builtin_is_not_a_value() {
     assert_eq!(
-        kinds("define function f() returns i32:\n    return 1\nlet g be f\n"),
+        kinds("let g be length\n"),
         vec![SemanticErrorKind::NotAValue {
-            name: "f".to_string()
+            name: "length".to_string()
         }]
     );
+    // A function the program defines is a value.
+    ok("define function f() returns i32:\n    return 1\nlet g be f\n");
 }
 
 #[test]
@@ -1329,14 +1331,14 @@ fn test_sum_gives_an_f32() {
         kinds("let s be sum(1.0)\n"),
         vec![SemanticErrorKind::ExpectedTensor {
             found: Type::F32,
-            needs: "a tensor"
+            needs: "a tensor, or a list of i32 or f32"
         }]
     );
     assert_eq!(
-        kinds("let xs: Array[f32, 2] be [1.0, 2.0]\nlet s be sum(xs)\n"),
+        kinds("let xs: Array[bool, 2] be [true, false]\nlet s be sum(xs)\n"),
         vec![SemanticErrorKind::ExpectedTensor {
-            found: array(Type::F32, 2),
-            needs: "a tensor"
+            found: array(Type::Bool, 2),
+            needs: "a tensor, or a list of i32 or f32"
         }]
     );
 }
@@ -1396,4 +1398,12 @@ fn test_new_builtins_check_their_argument_count_in_name_resolution() {
             ..
         }
     ));
+}
+
+#[test]
+fn test_calling_a_variable_that_is_not_a_function() {
+    assert_eq!(
+        kinds("let x be 1\nshow x(2)\n"),
+        vec![SemanticErrorKind::ExpressionNotCallable { found: Type::I32 }]
+    );
 }

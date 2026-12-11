@@ -378,12 +378,7 @@ fn test_call_of_undefined_function() {
 
 #[test]
 fn test_call_of_a_variable_is_an_error() {
-    assert_eq!(
-        kinds("let x be 1\nshow x(2)\n"),
-        vec![SemanticErrorKind::NotCallable {
-            name: "x".to_string()
-        }]
-    );
+    ok("let x be 1\nshow x(2)\n");
     assert!(matches!(
         kinds("define A as 1\nshow A()\n")[..],
         [SemanticErrorKind::NotCallable { .. }]
@@ -593,12 +588,9 @@ fn test_length_checks_its_argument_count() {
 fn test_a_program_may_hide_length() {
     ok("define function length(a: i32) returns i32:\n    return a\nshow length(1)\n");
     ok("let length be 3\nshow length\n");
-    assert_eq!(
-        kinds("let length be 3\nshow length(1)\n"),
-        vec![SemanticErrorKind::NotCallable {
-            name: "length".to_string()
-        }]
-    );
+    // Calling a variable is a type question (it may hold a function); the type checker
+    // reports it when the variable does not.
+    ok("let length be 3\nshow length(1)\n");
 }
 
 #[test]

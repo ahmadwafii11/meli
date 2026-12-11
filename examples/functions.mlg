@@ -1,0 +1,48 @@
+# Functions are values: a function name can be stored, passed and called.
+
+define function double(n: i32) returns i32:
+    return n * 2
+
+define function square(n: i32) returns i32:
+    return n * n
+
+define function apply(f: Function[i32 -> i32], x: i32) returns i32:
+    return f(x)
+
+show apply(double, 5)
+show apply(square, 5)
+
+let operations: List[Function[i32 -> i32]] be [double, square]
+
+repeat for each operation in operations:
+    show operation(7)
+
+# Sort by a key (a function of one element) or with a comparison (a function of two).
+define function length_of(word: String) returns i32:
+    return length(word)
+
+define function longest_first(a: String, b: String) returns i32:
+    return length(b) - length(a)
+
+var words: List[String] be ["pear", "fig", "banana", "kiwi"]
+
+sort_by(words, length_of)
+show words
+sort_with(words, longest_first)
+show words
+show sorted_by([3, -4, 2], square)
+
+# Summaries of a list.
+let marks: List[i32] be [72, 90, 85, 90]
+
+show sum(marks)
+show count(marks, 90)
+show unique(marks)
+
+match max(marks):
+    case some(best):
+        show f"best mark: {best}"
+    case none:
+        show "no marks"
+
+show min(marks)

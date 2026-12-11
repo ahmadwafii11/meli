@@ -55,6 +55,8 @@ pub enum SemanticErrorKind {
     MutationTargetNotVariable { function: &'static str },
     MutateImmutable { function: &'static str, name: String }, 
     NotComparableElements { found: Type }, //  // `contains`, `index_of` on a list whose elements cannot be compared.
+    FunctionWithoutResult { name: String }, // A function without `returns` used as a value.    
+    InvalidKeyFunction { function: &'static str, element: Type, found: Type }, // `sort_by` or `sorted_by` with something that is not a key function for the elements.
     NotSortableElements { found: Type }, // `sort` or `sorted` on a list whose elements have no order
 
     AppendTargetNotVariable, // `append(xs, v)` where `xs` is not the name of a `var`.
@@ -147,6 +149,8 @@ impl fmt::Display for SemanticErrorKind {
             SemanticErrorKind::NeedsKnownType { function, example } => write!(f, "`{function}` needs a known type; give it one where it is used, as in `{example}`"),
             SemanticErrorKind::MutationTargetNotVariable { function } => write!(f, "`{function}` needs a `var` list as its first argument, as in `{function}(xs, ...)` or {function}(rows[0], ...)"),
             SemanticErrorKind::MutateImmutable { function, name } => write!(f, "cannot use `{function}` in `{name}` because it is not a variable declared with `var`"),
+            SemanticErrorKind::FunctionWithoutResult { name } => write!( f, "`{name}` has no `returns`, so it cannot be used as a value"),
+            SemanticErrorKind::InvalidKeyFunction {function, element, found} => write!(f, "`{function}` needs a function from {element} to i32, f32, String or char, but found {found}"),
             SemanticErrorKind::NotSortableElements { found } => write!(f, "the elements of {found} cannot be sorted; `sort` needs i32, f32, String or char"),
             SemanticErrorKind::NotComparableElements { found } => write!(f, "the elements of {found} cannot be compared with `is equal to`"),
             SemanticErrorKind::PopTargetNotVariable => write!(f, "`pop` needs the name of a `var` list, as in `pop(xs)`"),

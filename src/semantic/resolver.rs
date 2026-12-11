@@ -22,7 +22,7 @@ enum Mutation {
     Other(&'static str),
 }
 
-pub const BUILTIN_FUNCTIONS: [(&str, Arity); 54] = [
+pub const BUILTIN_FUNCTIONS: [(&str, Arity); 62] = [
     ("length", Arity::Exactly(1)),
     ("text", Arity::Exactly(1)),
     ("zeros", Arity::Any),
@@ -77,6 +77,14 @@ pub const BUILTIN_FUNCTIONS: [(&str, Arity); 54] = [
     ("sorted", Arity::Exactly(1)),
     ("reversed", Arity::Exactly(1)),
     ("extend", Arity::Exactly(2)),
+    ("sort_by", Arity::Exactly(2)),
+    ("sorted_by", Arity::Exactly(2)),
+    ("sort_with", Arity::Exactly(2)),
+    ("sorted_with", Arity::Exactly(2)),
+    ("min", Arity::Exactly(1)),
+    ("max", Arity::Exactly(1)),
+    ("count", Arity::Exactly(2)),
+    ("unique", Arity::Exactly(1)),
 ];
 
 #[derive(Clone, Copy)]
@@ -401,7 +409,9 @@ impl Resolver {
                             call.span,
                         );
                     }
-                    SymbolKind::Function { .. } | SymbolKind::VariadicFunction => {}
+                    SymbolKind::Function { .. }
+                    | SymbolKind::VariadicFunction
+                    | SymbolKind::Variable { .. } => {}
                     _ => self.error(
                         SemanticErrorKind::NotCallable {
                             name: callee.name.clone(),
@@ -431,6 +441,8 @@ impl Resolver {
                     ("sort", 1) => Some(Mutation::Other("sort")),
                     ("reverse", 1) => Some(Mutation::Other("reverse")),
                     ("extend", 2) => Some(Mutation::Other("extend")),
+                    ("sort_by", 2) => Some(Mutation::Other("sort_by")),
+                    ("sort_with", 2) => Some(Mutation::Other("sort_with")),
                     _ => None,
                 }
             }

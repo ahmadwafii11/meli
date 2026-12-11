@@ -5,6 +5,14 @@ use crate::span::Span;
 pub enum TypeExpression {
     Named(NamedType),
     Generic(GenericType),
+    Function(FunctionType), // `Function[i32, -> bool]`
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct FunctionType {
+    pub parameters: Vec<TypeExpression>,
+    pub result: Box<TypeExpression>,
+    pub span: Span,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -31,6 +39,7 @@ impl TypeExpression {
         match self {
             TypeExpression::Named(named) => named.span,
             TypeExpression::Generic(generic) => generic.span,
+            TypeExpression::Function(function) => function.span,
         }
     }
 }

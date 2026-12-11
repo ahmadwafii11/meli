@@ -78,6 +78,11 @@ pub fn expr(e: &Expression) -> String {
 pub fn ty(t: &TypeExpression) -> String {
     match t {
         TypeExpression::Named(n) => n.name.clone(),
+        TypeExpression::Function(f) => {
+            let parameters: Vec<String> = f.parameters.iter().map(ty).collect();
+
+            format!("Function[{} -> {}]", parameters.join(", "), ty(&f.result))
+        }
         TypeExpression::Generic(g) => {
             let args: Vec<String> = g
                 .arguments

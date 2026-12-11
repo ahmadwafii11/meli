@@ -966,7 +966,17 @@ Grammar:
 ```ebnf
 type_expression =
       named_type
-    | generic_type ;
+    | generic_type
+    | function_type ;
+
+(* Hanya nama "Function" membentuk function_type. *)
+function_type =
+    Identifier "Function",
+    LeftBracket,
+    [ type_expression, { Comma, type_expression } ],
+    Arrow,
+    type_expression,
+    RightBracket ;
 
 named_type =
     Identifier ;

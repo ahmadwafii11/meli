@@ -859,6 +859,77 @@ if err != nil {
 }
 ```
 
+### Fungsi sebagai nilai dan urut dengan fungsi
+
+Nama fungsi yang sudah didefinisikan boleh dipakai sebagai nilai: disimpan di variabel,
+dikirim sebagai argumen, dikembalikan, atau ditaruh di list. Tipenya `Function[A, B -> R]`
+(parameter, lalu `->`, lalu hasil), dan memanggilnya sama dengan memanggil fungsi biasa. Hanya
+fungsi bernama yang berhasil (tidak ada fungsi anonim), dan fungsi tanpa `returns` belum bisa
+jadi nilai. Fungsi tidak bisa dibandingkan dengan `is equal to`; `show` mencetak
+`<function nama>`. Fungsi MeliLang tidak menangkap variabel luar, jadi tidak ada closure.
+
+Dengan itu, `sort_by(xs, kunci)` mengurutkan menurut kunci (fungsi satu elemen yang
+mengembalikan `i32`, `f32`, `String`, atau `char`) dan `sort_with(xs, banding)` memakai fungsi
+dua elemen yang mengembalikan `i32` (negatif: kiri dulu, nol: sama, positif: kanan dulu).
+Keduanya stabil dan menerima elemen tipe apa pun; `sorted_by` dan `sorted_with` mengembalikan
+list baru. Untuk ringkasan list: `sum(x)` (`i32` atau `f32`; list kosong adalah error runtime
+karena tipenya tidak diketahui saat berjalan), `min(x)` dan `max(x)` (`Option`, `none` bila
+kosong), `count(x, v)` (juga `count(teks, bagian)`), dan `unique(x)` (kemunculan pertama saja,
+urutan dipertahankan).
+
+**MeliLang**
+```text
+define function length_of(word: String) returns i32:
+    return length(word)
+
+define function longest_first(a: String, b: String) returns i32:
+    return length(b) - length(a)
+
+define function apply(f: Function[i32 -> i32], x: i32) returns i32:
+    return f(x)
+
+var words: List[String] be ["pear", "fig", "banana"]
+
+sort_by(words, length_of)
+show words                       # ["fig", "pear", "banana"]
+sort_with(words, longest_first)
+show words                       # ["banana", "pear", "fig"]
+show sum([1, 2, 3])              # 6
+show max([4, 9, 2])              # some(9)
+show unique([3, 1, 3])           # [3, 1]
+```
+
+**Python**
+```python
+words.sort(key=len)
+words.sort(key=functools.cmp_to_key(lambda a, b: len(b) - len(a)))
+sum([1, 2, 3]); max([4, 9, 2]); list(dict.fromkeys([3, 1, 3]))
+```
+
+**JavaScript**
+```javascript
+words.sort((a, b) => a.length - b.length);
+[1, 2, 3].reduce((a, b) => a + b, 0); Math.max(4, 9, 2); [...new Set([3, 1, 3])];
+```
+
+**Rust**
+```rust
+words.sort_by_key(|w| w.len());
+words.sort_by(|a, b| b.len().cmp(&a.len()));
+let total: i32 = [1, 2, 3].iter().sum(); let top = [4, 9, 2].iter().max();
+```
+
+**Go**
+```go
+sort.Slice(words, func(i, j int) bool { return len(words[i]) < len(words[j]) })
+slices.Max([]int{4, 9, 2})
+```
+
+Python, JavaScript, Rust, dan Go semuanya memakai fungsi anonim (`lambda`, `=>`, `|w|`,
+`func`); MeliLang belum punya, sehingga fungsinya harus didefinisikan dulu dengan nama. Di
+JavaScript dan Go, pembandingnya mengembalikan angka atau `bool` tanpa pemeriksaan tipe saat
+compile, sedangkan MeliLang memeriksa tipe fungsi itu sebelum program berjalan.
+
 ### Pencocokan pola: `match`
 
 `match` memeriksa `Option` atau `Result` dan menjalankan satu `case` yang cocok, tanpa
@@ -1054,9 +1125,9 @@ eksternal, dan bentuknya baru dicek saat berjalan.
 - Literal string atau kurung kurawal di dalam `{...}` pada interpolasi (taruh dulu di variabel), dan perbandingan urutan string (`is less than`).
 - Operasi folder dan hapus file.
 - Pola bersarang atau pola literal di `match` (mis. `some(some(x))`, `case 0:`), `match` sebagai ekspresi, operator perambatan galat (`?`), tipe galat buatan sendiri (`Result[T, E]`), `map`, dan `and_then`.
-- Urut dengan pembanding sendiri atau menurut kunci (butuh fungsi sebagai nilai), serta `min`, `max`, `sum`, `unique`, dan `count` untuk list.
+- Fungsi anonim (`lambda`) dan closure, `map`, `filter`, `reduce`, `min_by`, `max_by`, serta fungsi tanpa `returns` sebagai nilai.
 - Konversi tipe eksplisit antara `i32` dan `f32`.
-- Fungsi sebagai nilai, closure, struct, dan modul bawaan. Baris `use ml` hanya mencatat nama modul.
+- Struct dan modul bawaan. Baris `use ml` hanya mencatat nama modul.
 
 ## Cara kerja
 
@@ -1108,7 +1179,7 @@ CI (GitHub Actions) menjalankan ketiganya, lalu menjalankan semua program di `ex
 | 17 | `match` / `case` untuk `Option` dan `Result`, dengan pemeriksaan kelengkapan | selesai |
 | 18 | `remove_at`, `insert_at`, `contains`, `index_of`, `slice`; `append`/`pop` pada `xs[i]` | selesai |
 | 19 | `sort`, `reverse`, `sorted`, `reversed`, `extend`; `Array[List[T], N]` | selesai |
-| 20 | Fungsi sebagai nilai (`Function[A -> R]`), `sort_by` / `sort_with`, `sum` / `min` / `max` / `count` / `unique` untuk list | tahap selanjutnya |
+| 20 | Fungsi sebagai nilai (`Function[A -> R]`), `sort_by`/`sort_with`, `sum`/`min`/`max`/`count`/`unique` untuk list | selesai |
 
 ## Lisensi
 

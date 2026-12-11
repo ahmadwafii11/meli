@@ -82,6 +82,14 @@ pub enum ValueFunction {
     Sorted,
     Reversed,
     Extend,
+    SortBy,
+    SortedBy,
+    SortWith,
+    SortedWith,
+    Min,
+    Max,
+    Count,
+    Unique,
 }
 
 // A run-time scope. 
@@ -113,6 +121,15 @@ impl<'a> Scope<'a> {
         }
 
         self.parent.as_ref()?.get(name)
+    }
+
+     // The definition of the function called `name`, skipping variables that hide it.
+    pub fn get_function(&self, name: &str) -> Option<(&'a FunctionDefinition, Weak<Scope<'a>>)> {
+        if let Some(Binding::Function { definition, scope }) = self.bindings.borrow().get(name) {
+            return Some((definition, scope.clone()));
+        }
+
+        self.parent.as_ref()?.get_function(name)
     }
 
     // Gives `change` the stored value of a variable so it can be changed in place.

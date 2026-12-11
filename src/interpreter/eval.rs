@@ -1,6 +1,6 @@
 use std::cmp::Ordering;
 use std::io::{BufRead, Read, Write};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use super::error::{RuntimeError, RuntimeErrorKind};
 use super::scope::{Binding, BuiltinFunction, Scope, ValueFunction};
@@ -88,6 +88,14 @@ pub fn run_program(program: &Program, input: &mut dyn BufRead, output: &mut dyn 
         ("sorted", ValueFunction::Sorted),
         ("reversed", ValueFunction::Reversed),
         ("extend", ValueFunction::Extend),
+        ("sort_by", ValueFunction::SortBy),
+        ("sorted_by", ValueFunction::SortedBy),
+        ("sort_with", ValueFunction::SortWith),
+        ("sorted_with", ValueFunction::SortedWith),
+        ("min", ValueFunction::Min),
+        ("max", ValueFunction::Max),
+        ("count", ValueFunction::Count),
+        ("unique", ValueFunction::Unique),
     ] {
         prelude.declare(name, Binding::Builtin(BuiltinFunction::Value(function)));
     }
@@ -358,7 +366,8 @@ impl<'o> Interpreter<'o> {
             Expression::Literal(node) => eval_literal(node),
             Expression::Identifier(node) => match scope.get(&node.name) {
                 Some(Binding::Value(value)) => Ok(value),
-                Some(_) => Err(internal("a function or module used as a value", node.span)),
+                Some(Binding::Function { .. }) => Ok(Value::Function(node.name.clone())),
+                Some(_) => Err(internal("a module or built-in used as a value", node.span)),
                 None => Err(error(
                     RuntimeErrorKind::UninitializedName {
                         name: node.name.clone(),
@@ -491,12 +500,20 @@ impl<'o> Interpreter<'o> {
     }
 
     fn eval_call<'a>(&mut self, node: &'a FunctionCall, scope: &Rc<Scope<'a>>) -> Result<Value> {
-        let Expression::Identifier(callee) = node.callee.as_ref() else {
-            return Err(internal("only a function name can be called", node.span));
+        let Expression::Identifier(callee) = node.callee.as_ref() else {    
+            let function = self.eval(&node.callee, scope)?;  // `functions[0](3)`: the callee is any expression with a function value.
+            let arguments = self.eval_arguments(node, scope)?;
+
+            return self.call_value(&function, arguments, scope, node.span);
         };
 
         let (definition, defining_scope) = match scope.get(&callee.name) {
             Some(Binding::Function { definition, scope }) => (definition, scope),
+            Some(Binding::Value(function @ Value::Function(_))) => {
+                let arguments = self.eval_arguments(node, scope)?;
+
+                return self.call_value(&function, arguments, scope, node.span);
+            }
             Some(Binding::Builtin(BuiltinFunction::Value(function))) => {
                 return self.eval_value_function(function, node, scope);
             }
@@ -534,23 +551,61 @@ impl<'o> Interpreter<'o> {
         };
 
         // Arguments are evaluated in the caller's scope, from left to right.
+        let arguments = self.eval_arguments(node, scope)?;
+
+        self.call_function(definition, defining_scope, arguments, node.span)
+    }
+
+    fn eval_arguments<'a>(
+        &mut self,
+        node: &'a FunctionCall,
+        scope: &Rc<Scope<'a>>,
+    ) -> Result<Vec<Value>> {
         let mut arguments = Vec::with_capacity(node.arguments.len());
 
         for argument in &node.arguments {
             arguments.push(self.eval(argument, scope)?);
         }
 
+        Ok(arguments)
+    }
+
+    // Calls a function that was given as a value.
+    fn call_value<'a>(
+        &mut self,
+        function: &Value,
+        arguments: Vec<Value>,
+        scope: &Rc<Scope<'a>>,
+        span: Span,
+    ) -> Result<Value> {
+        let Value::Function(name) = function else {
+            return Err(internal("a value that is not a function was called", span));
+        };
+        let Some((definition, defining_scope)) = scope.get_function(name) else {
+            return Err(internal("a function value has no definition", span));
+        };
+
+        self.call_function(definition, defining_scope, arguments, span)
+    }
+
+    fn call_function<'a>(
+        &mut self,
+        definition: &'a FunctionDefinition,
+        defining_scope: Weak<Scope<'a>>,
+        arguments: Vec<Value>,
+        span: Span,
+    ) -> Result<Value> {
         if self.depth >= MAX_CALL_DEPTH {
             return Err(error(
                 RuntimeErrorKind::StackOverflow {
                     limit: MAX_CALL_DEPTH,
                 },
-                node.span,
+                span,
             ));
         }
 
         let Some(defining_scope) = defining_scope.upgrade() else {
-            return Err(internal("a function outlived its scope", node.span));
+            return Err(internal("a function outlived its scope", span));
         };
 
         // The body sees the scope the function was defined in, not the caller's.
@@ -569,9 +624,75 @@ impl<'o> Interpreter<'o> {
             Flow::Normal => Ok(Value::Unit),
             // Name resolution does not let a loop statement leave its function.
             Flow::Break | Flow::Continue => {
-                Err(internal("`break` or `continue` outside a loop", node.span))
+                Err(internal("`break` or `continue` outside a loop", span))
             }
         }
+    }
+}
+
+impl<'o> Interpreter<'o> {
+    // `sort_by` (a key function) or `sort_with` (a comparison function). Stable. The ordering function runs user code, so a runtime error in it stops the sort.
+    fn sort_by_function<'a>(
+        &mut self,
+        items: Vec<Value>,
+        by_key: bool,
+        ordering: &Value,
+        scope: &Rc<Scope<'a>>,
+        span: Span,
+    ) -> Result<Vec<Value>> {
+        if by_key {
+            let mut keyed = Vec::with_capacity(items.len());
+
+            for item in items {
+                let key = self.call_value(ordering, vec![item.clone()], scope, span)?;
+
+                keyed.push((key, item));
+            }
+
+            keyed.sort_by(|a, b| compare_keys(&a.0, &b.0));
+
+            return Ok(keyed.into_iter().map(|(_, item)| item).collect());
+        }
+
+        self.merge_sort(items, ordering, scope, span)
+    }
+
+    fn merge_sort<'a>(
+        &mut self,
+        mut items: Vec<Value>,
+        compare: &Value,
+        scope: &Rc<Scope<'a>>,
+        span: Span,
+    ) -> Result<Vec<Value>> {
+        if items.len() <= 1 {
+            return Ok(items);
+        }
+
+        let right = items.split_off(items.len() / 2);
+        let left = self.merge_sort(items, compare, scope, span)?;
+        let right = self.merge_sort(right, compare, scope, span)?;
+        let mut merged = Vec::with_capacity(left.len() + right.len());
+        let mut left = left.into_iter().peekable();
+        let mut right = right.into_iter().peekable();
+
+        while let (Some(a), Some(b)) = (left.peek(), right.peek()) {
+            let order = self.call_value(compare, vec![a.clone(), b.clone()], scope, span)?;
+            let Value::I32(order) = order else {
+                return Err(internal("a comparison did not return an integer", span));
+            };
+
+            // The left item stays first unless the right one is strictly smaller.
+            if order <= 0 {
+                merged.extend(left.next());
+            } else {
+                merged.extend(right.next());
+            }
+        }
+
+        merged.extend(left);
+        merged.extend(right);
+
+        Ok(merged)
     }
 }
 
@@ -613,6 +734,26 @@ impl<'o> Interpreter<'o> {
                 Ok(filled_tensor(&shape, fill))
             }
             (BuiltinFunction::Transpose, [matrix]) => transpose(matrix).ok_or_else(bad),
+            (BuiltinFunction::Sum, [Value::Array(items)]) if items.is_empty() => {
+                Err(error(RuntimeErrorKind::EmptySum, node.span))
+            }
+            (BuiltinFunction::Sum, [Value::Array(items)])
+                if matches!(items.first(), Some(Value::I32(_))) =>
+            {
+                let mut total = 0_i32;
+
+                for item in items.iter() {
+                    let Value::I32(number) = item else {
+                        return Err(bad());
+                    };
+
+                    total = total
+                        .checked_add(*number)
+                        .ok_or_else(|| error(RuntimeErrorKind::IntegerOverflow, node.span))?;
+                }
+
+                Ok(Value::I32(total))
+            }
             (BuiltinFunction::Sum, [tensor]) => {
                 let mut total = 0.0_f32;
 
@@ -692,6 +833,36 @@ impl<'o> Interpreter<'o> {
             let popped = modify_list(scope, &name, &indices, span, |items| items.pop())?;
 
             return Ok(Value::Option(popped.map(Box::new)));
+        }
+
+        if matches!(function, SortBy | SortWith) {
+            let (name, indices) = self.eval_place(&node.arguments[0], scope)?;
+            let ordering = self.eval(&node.arguments[1], scope)?;
+
+            // Sort a copy: the ordering function runs user code, and must not run while the variable is borrowed.
+            let current = modify_list(scope, &name, &indices, span, |items| items.clone())?;
+            let sorted =
+                self.sort_by_function(current, function == SortBy, &ordering, scope, span)?;
+
+            modify_list(scope, &name, &indices, span, |items| *items = sorted)?;
+
+            return Ok(Value::Unit);
+        }
+
+        if matches!(function, SortedBy | SortedWith) {
+            let Value::Array(items) = self.eval(&node.arguments[0], scope)? else {
+                return Err(internal("a list was expected", span));
+            };
+            let ordering = self.eval(&node.arguments[1], scope)?;
+            let sorted = self.sort_by_function(
+                items.to_vec(),
+                function == SortedBy,
+                &ordering,
+                scope,
+                span,
+            )?;
+
+            return Ok(Value::Array(Rc::new(sorted)));
         }
 
         if matches!(function, Sort | Reverse) {
@@ -814,6 +985,33 @@ impl<'o> Interpreter<'o> {
                 Err(message) => Ok(Value::String(message.clone())),
                 Ok(_) => Err(failed("`error_of` was given an `ok` Result".to_string())),
             },
+            (Min, [Value::Array(items)]) => Ok(Value::Option(extreme(items, false).map(Box::new))),
+            (Max, [Value::Array(items)]) => Ok(Value::Option(extreme(items, true).map(Box::new))),
+            (Count, [Value::Array(items), wanted]) => Ok(Value::I32(
+                i32::try_from(items.iter().filter(|item| *item == wanted).count())
+                    .map_err(|_| error(RuntimeErrorKind::IntegerOverflow, span))?,
+            )),
+            (Count, [Value::String(text), Value::String(part)]) => {
+                if part.is_empty() {
+                    return Err(error(RuntimeErrorKind::EmptySearch, span));
+                }
+
+                Ok(Value::I32(
+                    i32::try_from(text.matches(part.as_str()).count())
+                        .map_err(|_| error(RuntimeErrorKind::IntegerOverflow, span))?,
+                ))
+            }
+            (Unique, [Value::Array(items)]) => {
+                let mut kept: Vec<Value> = Vec::new();
+
+                for item in items.iter() {
+                    if !kept.contains(item) {
+                        kept.push(item.clone());
+                    }
+                }
+
+                Ok(Value::Array(Rc::new(kept)))
+            }
             (Sorted, [Value::Array(items)]) => {
                 let mut copy = items.to_vec();
 
@@ -1588,15 +1786,49 @@ fn pattern_name(kind: &PatternKind) -> Option<&str> {
 // The type checker only allows i32, f32, String and char; 
 // an f32 NaN goes last.
 fn sort_values(items: &mut [Value]) {
-    items.sort_by(|a, b| match (a, b) {
-        (Value::I32(x), Value::I32(y)) => x.cmp(y),
-        (Value::F32(x), Value::F32(y)) => match x.partial_cmp(y) {
-            Some(order) => order,
-            // NaN is larger than every number, and equal to another NaN.
-            None => x.is_nan().cmp(&y.is_nan()),
-        },
-        (Value::String(x), Value::String(y)) => x.cmp(y),
-        (Value::Char(x), Value::Char(y)) => x.cmp(y),
-        _ => std::cmp::Ordering::Equal,
-    });
+    items.sort_by(compare_keys);
+}
+
+// Orders two values of the same sortable type (i32, f32, String or char).
+fn compare_keys(a: &Value, b: &Value) -> std::cmp::Ordering {
+    {
+        match (a, b) {
+            (Value::I32(x), Value::I32(y)) => x.cmp(y),
+            (Value::F32(x), Value::F32(y)) => match x.partial_cmp(y) {
+                Some(order) => order,
+                // NaN is larger than every number, and equal to another NaN.
+                None => x.is_nan().cmp(&y.is_nan()),
+            },
+            (Value::String(x), Value::String(y)) => x.cmp(y),
+            (Value::Char(x), Value::Char(y)) => x.cmp(y),
+            _ => std::cmp::Ordering::Equal,
+        }
+    }
+}
+
+// The smallest or largest item of a sortable list. 
+// An f32 NaN is ignored unless every item is NaN.
+fn extreme(items: &[Value], largest: bool) -> Option<Value> {
+    let mut best: Option<&Value> = None;
+
+    for item in items {
+        if matches!(item, Value::F32(x) if x.is_nan()) {
+            continue;
+        }
+
+        best = match best {
+            None => Some(item),
+            Some(current) => {
+                let order = compare_keys(item, current);
+
+                if (largest && order.is_gt()) || (!largest && order.is_lt()) {
+                    Some(item)
+                } else {
+                    Some(current)
+                }
+            }
+        };
+    }
+
+    best.or_else(|| items.first()).cloned()
 }

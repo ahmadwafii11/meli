@@ -1,6 +1,8 @@
 use super::{ParseError, ParseErrorKind, Parser};
-use crate::ast::{GenericType, NamedType, TypeArgument, TypeExpression};
+use crate::ast::{FunctionType, GenericType, NamedType, TypeArgument, TypeExpression};
+
 use crate::lexer::TokenKind;
+use crate::span::Position;
 
 impl Parser {
     // type = identifier [ "[" type_argument { "," type_argument } "]" ]
@@ -21,6 +23,10 @@ impl Parser {
             }));
         }
 
+        if name == "Function" {
+            return self.parse_function_type(start);
+        }
+
         let mut arguments = vec![self.parse_type_argument()?];
 
         while self.eat(TokenKind::Comma) {
@@ -32,6 +38,35 @@ impl Parser {
         Ok(TypeExpression::Generic(GenericType {
             name,
             arguments,
+            span: self.span_from(start),
+        }))
+    }
+
+    // `Function[` [ type { "," type } ] "->" type `]`; the name and `[` are already read.
+    fn parse_function_type(&mut self, start: Position) -> Result<TypeExpression, ParseError> {
+        let mut parameters = Vec::new();
+
+        if !self.check(TokenKind::Arrow) {
+            parameters.push(self.parse_type()?);
+
+            while self.eat(TokenKind::Comma) {
+                parameters.push(self.parse_type()?);
+            }
+        }
+
+        if !self.eat(TokenKind::Arrow) {
+            return Err(self.error_here(ParseErrorKind::InvalidTypeAnnotation {
+                found: self.found(),
+            }));
+        }
+
+        let result = Box::new(self.parse_type()?);
+
+        self.expect_closing(TokenKind::RightBracket, "]")?;
+
+        Ok(TypeExpression::Function(FunctionType {
+            parameters,
+            result,
             span: self.span_from(start),
         }))
     }

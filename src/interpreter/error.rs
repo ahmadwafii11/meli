@@ -13,6 +13,8 @@ pub enum RuntimeErrorKind {
     UnwrapFailed { message: String }, // `unwrap` of a `none` or a `fail`, or `error_of` of an `ok`.
     ListTooLong { limit: usize }, // A List that would hold more elements than the limit.
     EmptySeparator, // `split` with an empty separator.
+    EmptySum,
+    EmptySearch, // `count(text, "")`.
     InvalidSlice { start: i32, end: i32, length: usize }, // `slice(xs, start, end)` with bounds that do not fit the value.
     InputFailed { message: String },
     InvalidNumber { text: String, expected: &'static str }, 
@@ -43,6 +45,8 @@ impl fmt::Display for RuntimeErrorKind {
             RuntimeErrorKind::StringTooLong { limit } => write!(f, "the string would be longer than {limit} bytes; is a loop making it grow forever?"),
             RuntimeErrorKind::ListTooLong { limit } => write!(f, "a list would hold more than {limit} elements"),
             RuntimeErrorKind::InvalidSlice { start, end, length } => write!(f, "cannot slice from {start} to {end} a value of length {length}; it need 0 <= start <= end <= {length}"),
+            RuntimeErrorKind::EmptySum => write!(f, "cannot take the `sum` of an empty list; check `length` first"),
+            RuntimeErrorKind::EmptySearch => write!(f, "cannot count the occurrences of an empty String"),
             RuntimeErrorKind::EmptySeparator => write!(f, "`split` needs a separator that is not empty"),
             RuntimeErrorKind::UnwrapFailed { message } => write!(f, "`unwrap` failed: {message}"),
             RuntimeErrorKind::EndOfInput => write!(f, "`ask` found no more input to read"),
