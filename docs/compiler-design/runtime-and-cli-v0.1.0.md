@@ -139,6 +139,13 @@ Operan dan argumen fungsi dievaluasi dari kiri ke kanan. Nilai sebuah deklarasi 
 - `contains` dan `index_of` memakai kesamaan nilai yang sama dengan `is equal to`; `contains` pada `String` mencari substring (string kosong selalu ada).
 - `slice(x, a, b)` memerlukan `0 <= a <= b <= length` (karakter untuk `String`); selain itu `InvalidSlice`. Hasilnya salinan baru.
 
+### 5.8c-3. Urut, balik, gabung
+
+- `sort` memakai pengurutan stabil menaik: `i32` numerik, `String` dan `char` menurut titik kode, `f32` numerik dengan `NaN` dianggap lebih besar dari semua angka. `reverse` membalik di tempat. Keduanya mengubah list lewat tempat (copy-on-write), sehingga salinan lain tidak berubah.
+- `extend(xs, ys)` mengevaluasi `ys` lebih dulu (jadi `extend(xs, xs)` menggandakan isi) dan menolak hasil yang melebihi 10.000.000 elemen dengan `ListTooLong` tanpa mengubah `xs`.
+- `sorted` dan `reversed` membuat list baru dari list atau array.
+- `Array[List[T], N]` memakai representasi yang sama (`Value::Array` bersarang); `append(a[i], v)` mengubah list ke-`i` di tempat dan tidak mengubah salinan `a`.
+
 ### 5.8d. Option dan Result
 
 - Dua varian `Value`: `Option(Option<Box<Value>>)` dan `Result(Result<Box<Value>, String>)`. Semantik nilai; `==`/`!=` membandingkan isi.

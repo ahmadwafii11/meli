@@ -682,6 +682,13 @@ dan semuanya yang hanya membaca juga menerima `Array`. Indeks di luar batas atau
 yang salah menghentikan program. Yang mengubah list (`append`, `pop`, `remove_at`, `insert_at`)
 menerima variabel `var` atau elemennya, misalnya `append(rows[0], 5)` pada `List[List[i32]]`.
 
+Urut dan gabung: `sort(xs)` mengurutkan menaik di tempat (elemen `i32`, `f32`, `String`, atau
+`char`; `String` menurut titik kode Unicode, `NaN` di akhir) dan `reverse(xs)` membalik; untuk
+menurun pakai keduanya. `sorted(x)` dan `reversed(x)` mengembalikan `List` baru tanpa mengubah
+aslinya (`x` boleh `Array`). `extend(xs, ys)` menambahkan semua elemen `ys` (`List` atau `Array`)
+ke `xs`. Sebuah `Array` boleh berisi list, misalnya `Array[List[i32], 2]`: panjang array tetap,
+tetapi tiap list di dalamnya bisa dilebarkan dengan `append(a[0], 1)`.
+
 ```text
 var xs: List[String] be ["a", "b", "c"]
 
@@ -696,6 +703,13 @@ show slice("hello world", 6, 11) # world
 var rows: List[List[i32]] be [[1], [2]]
 append(rows[0], 7)
 show rows                        # [[1, 7], [2]]
+
+var scores: List[i32] be [72, 90, 85]
+sort(scores)
+reverse(scores)
+show scores                      # [90, 85, 72]
+extend(scores, [60])
+show sorted(scores)              # [60, 72, 85, 90]
 ```
 
 **MeliLang**
@@ -1040,7 +1054,7 @@ eksternal, dan bentuknya baru dicek saat berjalan.
 - Literal string atau kurung kurawal di dalam `{...}` pada interpolasi (taruh dulu di variabel), dan perbandingan urutan string (`is less than`).
 - Operasi folder dan hapus file.
 - Pola bersarang atau pola literal di `match` (mis. `some(some(x))`, `case 0:`), `match` sebagai ekspresi, operator perambatan galat (`?`), tipe galat buatan sendiri (`Result[T, E]`), `map`, dan `and_then`.
-- Operasi list lain: urut (`sort`), balik (`reverse`), dan gabung (`extend`). `append`, `pop`, `remove_at`, dan `insert_at` menerima `nama` atau `nama[i]`, tetapi tidak elemen `Array` yang berisi list.
+- Urut dengan pembanding sendiri atau menurut kunci (butuh fungsi sebagai nilai), serta `min`, `max`, `sum`, `unique`, dan `count` untuk list.
 - Konversi tipe eksplisit antara `i32` dan `f32`.
 - Fungsi sebagai nilai, closure, struct, dan modul bawaan. Baris `use ml` hanya mencatat nama modul.
 
@@ -1093,7 +1107,8 @@ CI (GitHub Actions) menjalankan ketiganya, lalu menjalankan semua program di `ex
 | 16 | `Option[T]`, `Result[T]`, `some`/`none`/`ok`/`fail`, `unwrap`, `try_...`, `first`/`last`/`pop` | selesai |
 | 17 | `match` / `case` untuk `Option` dan `Result`, dengan pemeriksaan kelengkapan | selesai |
 | 18 | `remove_at`, `insert_at`, `contains`, `index_of`, `slice`; `append`/`pop` pada `xs[i]` | selesai |
-| 19 | `sort`, `reverse`, `sorted`, `reversed`, `extend`; `Array[List[T]`, `N]` | tahap selanjutnya |
+| 19 | `sort`, `reverse`, `sorted`, `reversed`, `extend`; `Array[List[T], N]` | selesai |
+| 20 | Fungsi sebagai nilai (`Function[A -> R]`), `sort_by` / `sort_with`, `sum` / `min` / `max` / `count` / `unique` untuk list | tahap selanjutnya |
 
 ## Lisensi
 

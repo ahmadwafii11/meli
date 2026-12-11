@@ -22,7 +22,7 @@ enum Mutation {
     Other(&'static str),
 }
 
-pub const BUILTIN_FUNCTIONS: [(&str, Arity); 49] = [
+pub const BUILTIN_FUNCTIONS: [(&str, Arity); 54] = [
     ("length", Arity::Exactly(1)),
     ("text", Arity::Exactly(1)),
     ("zeros", Arity::Any),
@@ -72,6 +72,11 @@ pub const BUILTIN_FUNCTIONS: [(&str, Arity); 49] = [
     ("contains", Arity::Exactly(2)),
     ("index_of", Arity::Exactly(2)),
     ("slice", Arity::Exactly(3)),
+    ("sort", Arity::Exactly(1)),
+    ("reverse", Arity::Exactly(1)),
+    ("sorted", Arity::Exactly(1)),
+    ("reversed", Arity::Exactly(1)),
+    ("extend", Arity::Exactly(2)),
 ];
 
 #[derive(Clone, Copy)]
@@ -423,6 +428,9 @@ impl Resolver {
                     ("remove_at", 2) => Some(Mutation::Other("remove_at")),
                     ("try_remove_at", 2) => Some(Mutation::Other("try_remove_at")),
                     ("insert_at", 3) => Some(Mutation::Other("insert_at")),
+                    ("sort", 1) => Some(Mutation::Other("sort")),
+                    ("reverse", 1) => Some(Mutation::Other("reverse")),
+                    ("extend", 2) => Some(Mutation::Other("extend")),
                     _ => None,
                 }
             }

@@ -77,6 +77,11 @@ pub enum ValueFunction {
     Contains,
     IndexOf,
     Slice,
+    Sort,
+    Reverse,
+    Sorted,
+    Reversed,
+    Extend,
 }
 
 // A run-time scope. 

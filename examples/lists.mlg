@@ -63,3 +63,25 @@ match index_of(items, "d"):
 show slice(items, 1, 3)
 show slice("hello world", 6, 11)
 show try_remove_at(items, 10)
+
+# Sort, reverse and join lists.
+var marks: List[i32] be [72, 90, 85]
+
+sort(marks)
+show marks
+reverse(marks)
+show marks
+show sorted(["pear", "apple", "fig", "pinneaple", "banana"])
+show reversed(["pear", "apple", "fig", "pinneaple", "banana"])
+show reversed(marks)
+
+extend(marks, [60, 100])
+show marks
+
+# An Array can hold lists: the array keeps its length, each list can grow.
+var groups: Array[List[String], 2] be [["b", "a"], []]
+
+append(groups[1], "z")
+sort(groups[0])
+extend(groups[1], groups[0])
+show groups

@@ -83,6 +83,11 @@ pub fn run_program(program: &Program, input: &mut dyn BufRead, output: &mut dyn 
         ("contains", ValueFunction::Contains),
         ("index_of", ValueFunction::IndexOf),
         ("slice", ValueFunction::Slice),
+        ("sort", ValueFunction::Sort),
+        ("reverse", ValueFunction::Reverse),
+        ("sorted", ValueFunction::Sorted),
+        ("reversed", ValueFunction::Reversed),
+        ("extend", ValueFunction::Extend),
     ] {
         prelude.declare(name, Binding::Builtin(BuiltinFunction::Value(function)));
     }
@@ -689,6 +694,41 @@ impl<'o> Interpreter<'o> {
             return Ok(Value::Option(popped.map(Box::new)));
         }
 
+        if matches!(function, Sort | Reverse) {
+            let (name, indices) = self.eval_place(&node.arguments[0], scope)?;
+
+            modify_list(scope, &name, &indices, span, |items| {
+                if function == Sort {
+                    sort_values(items);
+                } else {
+                    items.reverse();
+                }
+            })?;
+
+            return Ok(Value::Unit);
+        }
+
+        if function == Extend {
+            let (name, indices) = self.eval_place(&node.arguments[0], scope)?;
+            let Value::Array(more) = self.eval(&node.arguments[1], scope)? else {
+                return Err(internal("`extend` needs a list", span));
+            };
+
+            return modify_list(scope, &name, &indices, span, |items| {
+                if items.len() + more.len() > MAX_LIST_ELEMENTS {
+                    return Err(RuntimeErrorKind::ListTooLong {
+                        limit: MAX_LIST_ELEMENTS,
+                    });
+                }
+
+                items.extend(more.iter().cloned());
+
+                Ok(())
+            })?
+            .map(|()| Value::Unit)
+            .map_err(|kind| error(kind, span));
+        }
+
         if matches!(function, RemoveAt | TryRemoveAt | InsertAt) {
             let (name, indices) = self.eval_place(&node.arguments[0], scope)?;
             let Value::I32(index) = self.eval(&node.arguments[1], scope)? else {
@@ -774,6 +814,16 @@ impl<'o> Interpreter<'o> {
                 Err(message) => Ok(Value::String(message.clone())),
                 Ok(_) => Err(failed("`error_of` was given an `ok` Result".to_string())),
             },
+            (Sorted, [Value::Array(items)]) => {
+                let mut copy = items.to_vec();
+
+                sort_values(&mut copy);
+
+                Ok(Value::Array(Rc::new(copy)))
+            }
+            (Reversed, [Value::Array(items)]) => {
+                Ok(Value::Array(Rc::new(items.iter().rev().cloned().collect())))
+            }
             (Contains, [Value::Array(items), wanted]) => Ok(Value::Bool(items.contains(wanted))),
             (Contains, [Value::String(text), Value::String(part)]) => {
                 Ok(Value::Bool(text.contains(part.as_str())))
@@ -1509,7 +1559,8 @@ fn integer_operation(operator: BinaryOperator, a: i32, b: i32, span: Span) -> Re
     Ok(Value::I32(result))
 }
 
-// Whether `value` fits the pattern. The inner Option holds the value to bind, if any.
+// Whether `value` fits the pattern. 
+// The inner Option holds the value to bind, if any.
 fn match_pattern(kind: &PatternKind, value: &Value) -> Option<Option<Value>> {
     match (kind, value) {
         (PatternKind::Wildcard, _) => Some(None),
@@ -1531,4 +1582,21 @@ fn pattern_name(kind: &PatternKind) -> Option<&str> {
         }
         PatternKind::None | PatternKind::Wildcard => None,
     }
+}
+
+// Sorts ascending and stably. 
+// The type checker only allows i32, f32, String and char; 
+// an f32 NaN goes last.
+fn sort_values(items: &mut [Value]) {
+    items.sort_by(|a, b| match (a, b) {
+        (Value::I32(x), Value::I32(y)) => x.cmp(y),
+        (Value::F32(x), Value::F32(y)) => match x.partial_cmp(y) {
+            Some(order) => order,
+            // NaN is larger than every number, and equal to another NaN.
+            None => x.is_nan().cmp(&y.is_nan()),
+        },
+        (Value::String(x), Value::String(y)) => x.cmp(y),
+        (Value::Char(x), Value::Char(y)) => x.cmp(y),
+        _ => std::cmp::Ordering::Equal,
+    });
 }

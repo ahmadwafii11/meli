@@ -433,7 +433,8 @@ fn test_the_options_example_reads_numbers_until_a_bad_line() {
 
     assert!(text.starts_with("some(4)\nnone\n-1\nrejected: an age cannot be negative\n"));
     assert!(text.contains("total: 30\n"));
-    assert!(text.ends_with("could not read the file\nc\nb\na\n"));
+    assert!(text.contains("could not read the file\n"));
+    assert!(text.ends_with("Ahmad Wafi Fathurrahman is 23\ndone\n\nx\nv\nl\nd\nc\nb\na\n"));
 }
 
 #[test]

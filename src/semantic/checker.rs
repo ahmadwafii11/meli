@@ -101,9 +101,14 @@ enum ValueFunction {
     Contains,
     IndexOf,
     Slice,
+    Sort,
+    Reverse,
+    Sorted,
+    Reversed,
+    Extend,
 }
 
-const VALUE_FUNCTIONS: [(&str, ValueFunction); 28] = [
+const VALUE_FUNCTIONS: [(&str, ValueFunction); 33] = [
     ("some", ValueFunction::Present),
     ("none", ValueFunction::Absent),
     ("ok", ValueFunction::Success),
@@ -132,6 +137,11 @@ const VALUE_FUNCTIONS: [(&str, ValueFunction); 28] = [
     ("contains", ValueFunction::Contains),
     ("index_of", ValueFunction::IndexOf),
     ("slice", ValueFunction::Slice),
+    ("sort", ValueFunction::Sort),
+    ("reverse", ValueFunction::Reverse),
+    ("sorted", ValueFunction::Sorted),
+    ("reversed", ValueFunction::Reversed),
+    ("extend", ValueFunction::Extend),
 ];
 
 impl ValueFunction {
@@ -196,7 +206,8 @@ enum Entry {
 struct Checker {
     scopes: ScopeStack<Entry>,
     errors: Vec<SemanticError>,
-    return_type: Option<Type>, // The declared return type of the function being checked.
+    // The declared return type of the function being checked.
+    return_type: Option<Type>,
 }
 
 impl Checker {
@@ -730,6 +741,19 @@ impl Checker {
             }
 
             return expected.clone();
+        }
+
+        // An array of lists (or options, ...): each element takes its type from the array.
+        if let (Type::Array(element, size), Expression::Array(node)) = (expected, expression) {
+            if holds_container(element) && node.elements.len() == *size {
+                for item in &node.elements {
+                    let found = self.check_against(item, element);
+
+                    self.expect(element, &found, item.span());
+                }
+
+                return expected.clone();
+            }
         }
 
         if let (Type::Tensor(shape), Expression::Array(node)) = (expected, expression) {
@@ -1401,6 +1425,9 @@ impl Checker {
             RemoveAt | TryRemoveAt | InsertAt | Contains | IndexOf | Slice => {
                 self.check_list_operation(function, call)
             }
+            Sort | Reverse | Sorted | Reversed | Extend => {
+                self.check_sequence_operation(function, call)
+            }
             First | Last | Pop => {
                 let found = self.single_argument(call);
 
@@ -1439,6 +1466,84 @@ impl Checker {
                 argument.span(),
             );
         }
+    }
+
+    // `sort`, `reverse`, `sorted`, `reversed` and `extend`.
+    fn check_sequence_operation(&mut self, function: ValueFunction, call: &FunctionCall) -> Type {
+        use ValueFunction::*;
+
+        let copies = matches!(function, Sorted | Reversed);
+        let found = self.value_type(&call.arguments[0]);
+        let element = match &found {
+            Type::List(element) => Some((**element).clone()),
+            Type::Array(element, _) if copies => Some((**element).clone()),
+            _ => None,
+        };
+
+        let result = |element: Type| match function {
+            Sorted | Reversed => Type::List(Box::new(element)),
+            _ => Type::Unit,
+        };
+
+        let Some(element) = element else {
+            if !found.is_error() {
+                self.error(
+                    SemanticErrorKind::ExpectedKind {
+                        needs: if copies {
+                            "a List or an Array"
+                        } else {
+                            "a List"
+                        },
+                        found: found.clone(),
+                    },
+                    call.arguments[0].span(),
+                );
+            }
+
+            if function == Extend {
+                self.value_type(&call.arguments[1]);
+            }
+
+            return if copies { Type::Error } else { Type::Unit };
+        };
+
+        if matches!(function, Sort | Sorted) {
+            let sortable = matches!(
+                element,
+                Type::I32 | Type::F32 | Type::String | Type::Char | Type::Error
+            );
+
+            if !sortable {
+                self.error(
+                    SemanticErrorKind::NotSortableElements { found },
+                    call.arguments[0].span(),
+                );
+            }
+        }
+
+        if function == Extend {
+            let expected = Type::List(Box::new(element.clone()));
+            let other = &call.arguments[1];
+            let given = self.check_against(other, &expected);
+            let fits = match &given {
+                Type::Array(inner, _) => element.matches(inner),
+                _ => expected.matches(&given),
+            };
+
+            if !fits {
+                self.error(
+                    SemanticErrorKind::ArgumentTypeMismatch {
+                        function: "extend".to_string(),
+                        position: 2,
+                        expected,
+                        found: given,
+                    },
+                    other.span(),
+                );
+            }
+        }
+
+        result(element)
     }
 
     // `remove_at`, `try_remove_at`, `insert_at`, `contains`, `index_of` and `slice`.
@@ -1917,5 +2022,15 @@ fn pattern_binding_name(kind: &PatternKind) -> Option<&str> {
             name.as_ref().map(|identifier| identifier.name.as_str())
         }
         PatternKind::None | PatternKind::Wildcard => None,
+    }
+}
+
+// True for a type whose literals need the expected type to be known: `List`, `Option` and
+// `Result`, or an array of them.
+fn holds_container(ty: &Type) -> bool {
+    match ty {
+        Type::List(_) | Type::Option(_) | Type::Result(_) => true,
+        Type::Array(element, _) => holds_container(element),
+        _ => false,
     }
 }
