@@ -4,7 +4,7 @@ use std::rc::{Rc, Weak};
 
 use super::error::{RuntimeError, RuntimeErrorKind};
 use super::scope::{Binding, BuiltinFunction, Scope, ValueFunction};
-use super::value::Value;
+use super::value::{Closure, Value};
 use super::MAX_CALL_DEPTH;
 
 use crate::ast::*;
@@ -96,6 +96,11 @@ pub fn run_program(program: &Program, input: &mut dyn BufRead, output: &mut dyn 
         ("max", ValueFunction::Max),
         ("count", ValueFunction::Count),
         ("unique", ValueFunction::Unique),
+        ("map", ValueFunction::Map),
+        ("filter", ValueFunction::Filter),
+        ("reduce", ValueFunction::Reduce),
+        ("min_by", ValueFunction::MinBy),
+        ("max_by", ValueFunction::MaxBy),
     ] {
         prelude.declare(name, Binding::Builtin(BuiltinFunction::Value(function)));
     }
@@ -409,6 +414,36 @@ impl<'o> Interpreter<'o> {
                     )),
                 }
             }
+            Expression::Lambda(node) => {
+                let mut names = Vec::new();
+
+                collect_names(&node.body, &mut names);
+
+                let mut captured: Vec<(String, Value)> = Vec::new();
+
+                for name in names {
+                    let is_parameter = node.parameters.iter().any(|p| p.name.name == name);
+
+                    if is_parameter || captured.iter().any(|(known, _)| *known == name) {
+                        continue;
+                    }
+
+                    // Functions are found by name wherever they are called; only
+                    // variables and constants are copied.
+                    if let Some(Binding::Value(value)) = scope.get(&name) {
+                        captured.push((name, value));
+                    }
+                }
+
+                let key = std::ptr::from_ref::<LambdaExpression>(node) as usize;
+
+                scope.global().register_lambda(key, node);
+
+                Ok(Value::Closure(Rc::new(Closure {
+                    lambda: key,
+                    captured,
+                })))
+            }
             Expression::Interpolated(node) => {
                 let mut text = String::new();
 
@@ -509,7 +544,7 @@ impl<'o> Interpreter<'o> {
 
         let (definition, defining_scope) = match scope.get(&callee.name) {
             Some(Binding::Function { definition, scope }) => (definition, scope),
-            Some(Binding::Value(function @ Value::Function(_))) => {
+            Some(Binding::Value(function @ (Value::Function(_) | Value::Closure(_)))) => {
                 let arguments = self.eval_arguments(node, scope)?;
 
                 return self.call_value(&function, arguments, scope, node.span);
@@ -578,6 +613,10 @@ impl<'o> Interpreter<'o> {
         scope: &Rc<Scope<'a>>,
         span: Span,
     ) -> Result<Value> {
+        if let Value::Closure(closure) = function {
+            return self.call_closure(closure, arguments, scope, span);
+        }
+
         let Value::Function(name) = function else {
             return Err(internal("a value that is not a function was called", span));
         };
@@ -586,6 +625,44 @@ impl<'o> Interpreter<'o> {
         };
 
         self.call_function(definition, defining_scope, arguments, span)
+    }
+
+    fn call_closure<'a>(
+        &mut self,
+        closure: &Closure,
+        arguments: Vec<Value>,
+        scope: &Rc<Scope<'a>>,
+        span: Span,
+    ) -> Result<Value> {
+        if self.depth >= MAX_CALL_DEPTH {
+            return Err(error(
+                RuntimeErrorKind::StackOverflow {
+                    limit: MAX_CALL_DEPTH,
+                },
+                span,
+            ));
+        }
+
+        // The body sees the program's functions, the copied variables and its parameters, but not the variables of whoever calls it.
+        let global = scope.global();
+        let Some(lambda) = global.get_lambda(closure.lambda) else {
+            return Err(internal("a closure has no lambda", span));
+        };
+        let call_scope = Scope::new(Some(global));
+
+        for (name, value) in &closure.captured {
+            call_scope.declare(name, Binding::Value(value.clone()));
+        }
+
+        for (parameter, value) in lambda.parameters.iter().zip(arguments) {
+            call_scope.declare(&parameter.name.name, Binding::Value(value));
+        }
+
+        self.depth += 1;
+        let result = self.eval(&lambda.body, &call_scope);
+        self.depth -= 1;
+
+        result
     }
 
     fn call_function<'a>(
@@ -833,6 +910,69 @@ impl<'o> Interpreter<'o> {
             let popped = modify_list(scope, &name, &indices, span, |items| items.pop())?;
 
             return Ok(Value::Option(popped.map(Box::new)));
+        }
+
+        if matches!(function, Map | Filter | MinBy | MaxBy | Reduce) {
+            let Value::Array(items) = self.eval(&node.arguments[0], scope)? else {
+                return Err(internal("a list was expected", span));
+            };
+
+            if function == Reduce {
+                let mut total = self.eval(&node.arguments[1], scope)?;
+                let combine = self.eval(&node.arguments[2], scope)?;
+
+                for item in items.iter() {
+                    total = self.call_value(&combine, vec![total, item.clone()], scope, span)?;
+                }
+
+                return Ok(total);
+            }
+
+            let apply = self.eval(&node.arguments[1], scope)?;
+            let mut results = Vec::new();
+            let mut best: Option<(Value, &Value)> = None;
+
+            for item in items.iter() {
+                let outcome = self.call_value(&apply, vec![item.clone()], scope, span)?;
+
+                match function {
+                    Map => results.push(outcome),
+                    Filter => {
+                        if outcome == Value::Bool(true) {
+                            results.push(item.clone());
+                        }
+                    }
+                    _ => {
+                        // A NaN key never wins; the first of equal keys does.
+                        if matches!(&outcome, Value::F32(key) if key.is_nan()) {
+                            continue;
+                        }
+
+                        let better = match &best {
+                            None => true,
+                            Some((current, _)) => {
+                                let order = compare_keys(&outcome, current);
+
+                                (function == MaxBy && order.is_gt())
+                                    || (function == MinBy && order.is_lt())
+                            }
+                        };
+
+                        if better {
+                            best = Some((outcome, item));
+                        }
+                    }
+                }
+            }
+
+            return Ok(match function {
+                Map | Filter => Value::Array(Rc::new(results)),
+                _ => Value::Option(
+                    best.map(|(_, item)| item)
+                        .or(items.first())
+                        .map(|item| Box::new(item.clone())),
+                ),
+            });
         }
 
         if matches!(function, SortBy | SortWith) {
@@ -1782,8 +1922,7 @@ fn pattern_name(kind: &PatternKind) -> Option<&str> {
     }
 }
 
-// Sorts ascending and stably. 
-// The type checker only allows i32, f32, String and char; 
+// Sorts ascending and stably. The type checker only allows i32, f32, String and char;
 // an f32 NaN goes last.
 fn sort_values(items: &mut [Value]) {
     items.sort_by(compare_keys);
@@ -1831,4 +1970,47 @@ fn extreme(items: &[Value], largest: bool) -> Option<Value> {
     }
 
     best.or_else(|| items.first()).cloned()
+}
+
+// Every name an expression mentions, including the ones inside lambdas in it. 
+// A lambda uses this to find the variables it has to copy.
+fn collect_names(expression: &Expression, names: &mut Vec<String>) {
+    match expression {
+        Expression::Literal(_) => {}
+        Expression::Identifier(node) => names.push(node.name.clone()),
+        Expression::Unary(node) => collect_names(&node.operand, names),
+        Expression::Binary(node) => {
+            collect_names(&node.left, names);
+            collect_names(&node.right, names);
+        }
+        Expression::Call(node) => {
+            collect_names(&node.callee, names);
+
+            for argument in &node.arguments {
+                collect_names(argument, names);
+            }
+        }
+        Expression::Index(node) => {
+            collect_names(&node.target, names);
+            collect_names(&node.index, names);
+        }
+        Expression::Grouping(node) => collect_names(&node.expression, names),
+        Expression::Range(node) => {
+            collect_names(&node.start, names);
+            collect_names(&node.end, names);
+        }
+        Expression::Array(node) => {
+            for element in &node.elements {
+                collect_names(element, names);
+            }
+        }
+        Expression::Interpolated(node) => {
+            for part in &node.parts {
+                if let StringPart::Expression(inner) = part {
+                    collect_names(inner, names);
+                }
+            }
+        }
+        Expression::Lambda(node) => collect_names(&node.body, names),
+    }
 }

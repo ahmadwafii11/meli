@@ -4,7 +4,7 @@ use std::rc::{Rc, Weak};
 
 use super::value::Value;
 
-use crate::ast::FunctionDefinition;
+use crate::ast::{FunctionDefinition, LambdaExpression};
 
 #[derive(Clone)]
 pub enum Binding<'a> {
@@ -18,6 +18,7 @@ pub enum Binding<'a> {
     },
     Module,
     Builtin(BuiltinFunction),
+    Lambda(&'a LambdaExpression), // A lambda of the program, found again by the closures made from it.
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -90,6 +91,11 @@ pub enum ValueFunction {
     Max,
     Count,
     Unique,
+    Map,
+    Filter,
+    Reduce,
+    MinBy,
+    MaxBy,
 }
 
 // A run-time scope. 
@@ -123,7 +129,36 @@ impl<'a> Scope<'a> {
         self.parent.as_ref()?.get(name)
     }
 
-     // The definition of the function called `name`, skipping variables that hide it.
+    // Remembers a lambda under its key, so that a closure (a value, with no lifetime of its own) can find the lambda again.
+    pub fn register_lambda(&self, key: usize, lambda: &'a LambdaExpression) {
+        self.bindings
+            .borrow_mut()
+            .insert(format!("<lambda {key}>"), Binding::Lambda(lambda));
+    }
+
+    pub fn get_lambda(&self, key: usize) -> Option<&'a LambdaExpression> {
+        match self.bindings.borrow().get(&format!("<lambda {key}>")) {
+            Some(Binding::Lambda(lambda)) => Some(lambda),
+            _ => None,
+        }
+    }
+
+    // The scope that holds the program's functions and constants: the one just below the scope of the built-ins.
+    pub fn global(self: &Rc<Self>) -> Rc<Scope<'a>> {
+        let mut current = self.clone();
+
+        while let Some(parent) = current.parent.clone() {
+            if parent.parent.is_none() {
+                break;
+            }
+
+            current = parent;
+        }
+
+        current
+    }
+
+    // The definition of the function called `name`, skipping variables that hide it.
     pub fn get_function(&self, name: &str) -> Option<(&'a FunctionDefinition, Weak<Scope<'a>>)> {
         if let Some(Binding::Function { definition, scope }) = self.bindings.borrow().get(name) {
             return Some((definition, scope.clone()));

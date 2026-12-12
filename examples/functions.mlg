@@ -46,3 +46,40 @@ match max(marks):
         show "no marks"
 
 show min(marks)
+
+# Anonymous functions (lambdas): `function(parameters) -> expression`.
+# Parameter types may be left out when the context tells them.
+let numbers: List[i32] be [1, 2, 3, 4, 5, 6]
+
+show map(numbers, function(n) -> n * n)
+show filter(numbers, function(n) -> n % 2 is equal to 0)
+show reduce(numbers, 0, function(total, n) -> total + n)
+
+# A lambda copies the variables it uses when it is made (a closure).
+let bonus be 100
+var base be 1
+let add_bonus: Function[i32 -> i32] be function(n) -> n + bonus + base
+
+set base to 5
+show add_bonus(1)
+
+define function adder(k: i32) returns Function[i32 -> i32]:
+    return function(n) -> n + k
+
+show adder(10)(5)
+
+# Smallest and largest by a key.
+let names: List[String] be ["Ann", "Robert", "Li", "Rasmus", "Alejandro"]
+
+show min_by(names, function(name) -> length(name))
+show max_by(names, function(name) -> length(name))
+
+# A function that returns nothing is a value of type `Function[A -> nothing]`.
+define function say(n: i32):
+    show n
+
+define function do_twice(action: Function[i32 -> nothing], n: i32):
+    action(n)
+    action(n + 1)
+
+do_twice(say, 10)

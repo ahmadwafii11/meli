@@ -1,3 +1,4 @@
+use crate::ast::TypeExpression;
 use crate::span::Span;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -12,6 +13,7 @@ pub enum Expression {
     Range(RangeExpression),
     Array(ArrayExpression),
     Interpolated(InterpolatedString),
+    Lambda(Box<LambdaExpression>),
 }
 
 impl Expression {
@@ -27,6 +29,7 @@ impl Expression {
             Expression::Range(node) => node.span,
             Expression::Array(node) => node.span,
             Expression::Interpolated(node) => node.span,
+            Expression::Lambda(node) => node.span,
         }
     }
 
@@ -151,6 +154,21 @@ pub struct ArrayExpression {
 }
 
 // `f"Score: {score * 2}!"`: text and expressions, joined into one String.
+// `function(n: i32) -> n * 2`: an anonymous function with one expression as its body.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LambdaExpression {
+    pub parameters: Vec<LambdaParameter>,
+    pub body: Box<Expression>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct LambdaParameter {
+    pub name: Identifier,
+    pub type_annotation: Option<TypeExpression>, // Left out when the context tells the type: `map(xs, function(n) -> n + 1)`.
+    pub span: Span,
+}
+
 // An expression is turned into text like `show` prints it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct InterpolatedString {

@@ -1,4 +1,5 @@
 use super::{ParseError, ParseErrorKind, Parser};
+
 use crate::ast::*;
 use crate::lexer::TokenKind;
 
@@ -230,6 +231,63 @@ impl Parser {
         Ok(items)
     }
 
+    // `function` `(` [ name [ `:` type ] { `,` name [ `:` type ] } ] `)` `->` expression
+    fn parse_lambda(&mut self) -> Result<Expression, ParseError> {
+        let start = self.start_position();
+
+        self.advance(); // function
+
+        if !self.eat(TokenKind::LeftParen) {
+            return Err(self.error_here(ParseErrorKind::InvalidFunctionDeclaration {
+                expected: "`(` after `function`",
+                found: self.found(),
+            }));
+        }
+
+        let mut parameters = Vec::new();
+
+        if !self.check(TokenKind::RightParen) {
+            parameters.push(self.parse_lambda_parameter()?);
+
+            while self.eat(TokenKind::Comma) {
+                parameters.push(self.parse_lambda_parameter()?);
+            }
+        }
+
+        self.expect_closing(TokenKind::RightParen, ")")?;
+
+        if !self.eat(TokenKind::Arrow) {
+            return Err(self.error_here(ParseErrorKind::InvalidFunctionDeclaration {
+                expected: "`->` and an expression after the parameters",
+                found: self.found(),
+            }));
+        }
+
+        let body = Box::new(self.parse_expression()?);
+
+        Ok(Expression::Lambda(Box::new(LambdaExpression {
+            parameters,
+            body,
+            span: self.span_from(start),
+        })))
+    }
+
+    fn parse_lambda_parameter(&mut self) -> Result<LambdaParameter, ParseError> {
+        let start = self.start_position();
+        let name = self.parse_identifier("a parameter name")?;
+        let type_annotation = if self.eat(TokenKind::Colon) {
+            Some(self.parse_type()?)
+        } else {
+            None
+        };
+
+        Ok(LambdaParameter {
+            name,
+            type_annotation,
+            span: self.span_from(start),
+        })
+    }
+
     fn parse_primary(&mut self) -> Result<Expression, ParseError> {
         match self.peek_kind() {
             TokenKind::IntegerLiteral
@@ -247,6 +305,7 @@ impl Parser {
 
                 self.parse_format_string(&token)
             }
+            TokenKind::Function => self.parse_lambda(),
             TokenKind::Identifier => {
                 let token = self.advance();
 

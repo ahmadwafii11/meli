@@ -1165,6 +1165,10 @@ Bagian ini mencatat bentuk AST yang benar-benar diimplementasikan di `src/ast/`.
 
 `Expression::Interpolated(InterpolatedString)` dengan `InterpolatedString { parts: Vec<StringPart>, span }` dan `StringPart::{Text(String), Expression(Expression)}`. Interpolasi tidak di-desugar menjadi `+` dan `text(...)`, supaya program yang menyembunyikan `text` tidak merusaknya. Span ekspresi di dalam `{...}` menunjuk posisi sebenarnya di file.
 
+### 15.1.2. Lambda
+
+`Expression::Lambda(Box<LambdaExpression>)` dengan `LambdaExpression { parameters: Vec<LambdaParameter>, body: Box<Expression>, span }` dan `LambdaParameter { name: Identifier, type_annotation: Option<TypeExpression>, span }`. Tipe parameter boleh kosong; checker mengisinya dari tipe fungsi yang diharapkan konteks.
+
 ### 15.2. Metode bantu
 
 - `Expression::span()`, `Statement::span()`, dan `TypeExpression::span()` mengembalikan span node tanpa perlu mencocokkan varian.

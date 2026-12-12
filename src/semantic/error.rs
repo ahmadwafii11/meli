@@ -55,7 +55,10 @@ pub enum SemanticErrorKind {
     MutationTargetNotVariable { function: &'static str },
     MutateImmutable { function: &'static str, name: String }, 
     NotComparableElements { found: Type }, //  // `contains`, `index_of` on a list whose elements cannot be compared.
-    FunctionWithoutResult { name: String }, // A function without `returns` used as a value.    
+    LambdaParameterNeedsType { name: String }, // A lambda parameter whose type is neither written nor given by the context.
+    InvalidMappingFunction { element: Type, found: Type }, // `map` with something that is not a function of one element.
+    InvalidFlatMapFunction { element: Type, found: Type }, // `flat_map` with something that is not a function of one element returning a List.
+    InvalidZipFunction { first: Type, second: Type, found: Type }, // `zip` with something that is not a function of two elements returning a List.
     InvalidKeyFunction { function: &'static str, element: Type, found: Type }, // `sort_by` or `sorted_by` with something that is not a key function for the elements.
     NotSortableElements { found: Type }, // `sort` or `sorted` on a list whose elements have no order
 
@@ -149,7 +152,10 @@ impl fmt::Display for SemanticErrorKind {
             SemanticErrorKind::NeedsKnownType { function, example } => write!(f, "`{function}` needs a known type; give it one where it is used, as in `{example}`"),
             SemanticErrorKind::MutationTargetNotVariable { function } => write!(f, "`{function}` needs a `var` list as its first argument, as in `{function}(xs, ...)` or {function}(rows[0], ...)"),
             SemanticErrorKind::MutateImmutable { function, name } => write!(f, "cannot use `{function}` in `{name}` because it is not a variable declared with `var`"),
-            SemanticErrorKind::FunctionWithoutResult { name } => write!( f, "`{name}` has no `returns`, so it cannot be used as a value"),
+            SemanticErrorKind::LambdaParameterNeedsType { name } => write!(f, "the type of `{name}` is not known here; write it, as in `function({name}: i32) -> ...`"),
+            SemanticErrorKind::InvalidMappingFunction { element, found } => write!(f, "`map` needs a function of one {element}, such as `Function[{element} -> ...]`, but found {found}"),
+            SemanticErrorKind::InvalidFlatMapFunction { element, found } => write!(f, "`flat_map` needs a function of one {element} that returns a List, such as `Function[{element} -> List[...]]`, but found {found}"),
+            SemanticErrorKind::InvalidZipFunction { first, second, found } => write!(f, "`zip_with` needs a function of one {first} and one {second}, such as `Function[{first}, {second} -> ...]`, but found {found}"),
             SemanticErrorKind::InvalidKeyFunction {function, element, found} => write!(f, "`{function}` needs a function from {element} to i32, f32, String or char, but found {found}"),
             SemanticErrorKind::NotSortableElements { found } => write!(f, "the elements of {found} cannot be sorted; `sort` needs i32, f32, String or char"),
             SemanticErrorKind::NotComparableElements { found } => write!(f, "the elements of {found} cannot be compared with `is equal to`"),

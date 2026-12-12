@@ -140,10 +140,17 @@ Semua argumennya `String`; tipe lain adalah `ArgumentTypeMismatch`. Jumlah argum
 ### 7.1.1c-4. Fungsi sebagai nilai (Tahap 20)
 
 - `Type::Function(parameters, result)`, ditulis `Function[A, B -> R]`. Dua tipe fungsi cocok bila jumlah parameter sama, tiap parameter cocok, dan hasilnya cocok. Tipe fungsi tidak dapat dibandingkan (`InvalidOperandType` pada `is equal to`) dan tidak dapat diindeks.
-- Nama fungsi yang didefinisikan program (bukan fungsi bawaan) adalah ekspresi bertipe fungsi; fungsi bawaan adalah `NotAValue`, fungsi tanpa `returns` adalah `FunctionWithoutResult`. Variabel lokal atau parameter bernama sama menutupinya.
+- Nama fungsi yang didefinisikan program (bukan fungsi bawaan) adalah ekspresi bertipe fungsi; fungsi bawaan adalah `NotAValue`, fungsi tanpa `returns` bertipe `Function[... -> nothing]`. Variabel lokal atau parameter bernama sama menutupinya.
 - Pemanggilan: name resolution menerima panggilan ke variabel (tipenya baru diketahui checker). Callee bertipe fungsi diperiksa seperti fungsi biasa (jumlah argumen `WrongArgumentCount`, tipe `ArgumentTypeMismatch`); tipe lain adalah `ExpressionNotCallable`. Callee boleh ekspresi (`fs[0](3)`, `pick()(7)`).
 - `sort_by(xs, key)`, `sorted_by(x, key)`: `key` harus `Function[T -> K]` dengan `K` salah satu dari `i32`, `f32`, `String`, `char` (`InvalidKeyFunction`). `sort_with(xs, compare)`, `sorted_with(x, compare)`: `compare` harus `Function[T, T -> i32]` (`ArgumentTypeMismatch`). `sort_by`/`sort_with` memakai aturan target yang sama dengan `sort`.
 - `sum(x)` menerima juga `List`/`Array` dari `i32` (hasil `i32`) atau `f32` (hasil `f32`). `min(x)`, `max(x) -> Option[T]` untuk elemen yang dapat diurut (`NotSortableElements`). `count(x, v) -> i32` (juga `count(String, String)`) dan `unique(x) -> List[T]` menuntut elemen yang dapat dibandingkan (`NotComparableElements`).
+
+### 7.1.1c-5. Lambda dan fungsi tingkat tinggi (Tahap 21)
+
+- Resolver: lambda membuka scope baru yang berisi parameternya (parameter kembar adalah `AlreadyDeclared`, dan parameter menutupi nama luar). Badannya melihat variabel di sekitar lambda; aturan "fungsi tidak melihat variabel luar" hanya berlaku untuk fungsi bernama. Memanggil sebuah variabel diterima resolver dan diperiksa checker (7.1.1c-4).
+- Checker: `check_against(lambda, Function[P -> R])` mengisi parameter yang tidak ditulis dari `P` (hasil `R` bertipe `Error` berarti hasil apa pun boleh). Parameter tanpa tipe dan tanpa konteks adalah `LambdaParameterNeedsType`. Tipe lambda adalah `Function[tipe parameter -> tipe badan]`; badan berupa panggilan fungsi tanpa hasil memberi `nothing`. Ketidaksesuaian dengan tipe yang diharapkan dilaporkan oleh pemanggil (`TypeMismatch` atau `ArgumentTypeMismatch`).
+- `nothing` hanya sah sebagai tipe hasil di dalam `Function[...]`; di tempat lain `UnknownType`. Memakai hasil panggilan bertipe `nothing` sebagai nilai tetap `VoidValue`.
+- `map(x, f) -> List[U]` (`f: Function[T -> U]`, `InvalidMappingFunction`), `filter(x, p) -> List[T]` (`p: Function[T -> bool]`), `reduce(x, awal, f) -> A` (`A` = tipe `awal`, `f: Function[A, T -> A]`), `min_by(x, k)`, `max_by(x, k) -> Option[T]` (`k` seperti `sort_by`). `x` adalah `List` atau `Array`. `sort_by`, `sort_with`, dan seterusnya memberi konteks tipe kepada lambda dengan cara yang sama.
 
 ### 7.1.1d. Option dan Result
 
@@ -249,7 +256,7 @@ String: `NotConvertibleToText`.
 
 List: `ExpectedList`, `AppendTargetNotVariable`, `AppendToImmutable`.
 
-List (Tahap 18-20): `MutationTargetNotVariable`, `MutateImmutable`, `NotComparableElements`, `NotSortableElements`, `InvalidKeyFunction`, `FunctionWithoutResult`.
+List (Tahap 18-20): `MutationTargetNotVariable`, `MutateImmutable`, `NotComparableElements`, `NotSortableElements`, `InvalidKeyFunction`; lambda (Tahap 21): `LambdaParameterNeedsType`, `InvalidMappingFunction`.
 
 Option dan Result: `ExpectedKind`, `NeedsKnownType`, `PopTargetNotVariable`, `PopFromImmutable`.
 

@@ -25,7 +25,9 @@ impl Parser {
             TokenKind::Repeat => self.parse_loop(),
             TokenKind::Match => self.parse_match(),
             TokenKind::Case => Err(
-                self.error_here(ParseErrorKind::InvalidConditionalStructure { reason: "`case` without a preceding `match`" }),
+                self.error_here(ParseErrorKind::InvalidConditionalStructure {
+                    reason: "`case` without a preceding `match`",
+                }),
             ),
             TokenKind::Otherwise => Err(self.error_here(
                 ParseErrorKind::InvalidConditionalStructure {
@@ -36,7 +38,7 @@ impl Parser {
         }
     }
 
-    fn parse_identifier(&mut self, expected: &str) -> Result<Identifier, ParseError> {
+    pub(super) fn parse_identifier(&mut self, expected: &str) -> Result<Identifier, ParseError> {
         let token = self.expect(TokenKind::Identifier, expected)?;
 
         Ok(Identifier {

@@ -224,15 +224,10 @@ fn test_the_function_type_is_checked() {
 }
 
 #[test]
-fn test_a_function_without_a_result_is_not_a_value() {
-    let source = format!("{FUNCTIONS}let s be say\n");
+fn test_a_function_without_a_result_is_a_value_of_type_nothing() {
+    let source = format!("{FUNCTIONS}let s: Function[i32 -> nothing] be say\ns(7)\n");
 
-    assert_eq!(
-        type_errors(&source),
-        vec![SemanticErrorKind::FunctionWithoutResult {
-            name: "say".to_string()
-        }]
-    );
+    assert_eq!(run(&source), "7\n");
 }
 
 #[test]

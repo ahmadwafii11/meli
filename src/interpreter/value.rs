@@ -13,6 +13,7 @@ pub enum Value {
     Option(Option<Box<Value>>), // `Option[T]`: `some(x)` or `none()`.
     Result(Result<Box<Value>, String>), // `Result[T]`: `ok(x), or `fail(message).
     Function(String), // the name is enough to find the definition again.
+    Closure(Rc<Closure>), // A lambda together with the values of the variables it uses from around it.
     Unit, // The result of a function that returns nothing.
 }
 
@@ -62,9 +63,18 @@ impl fmt::Display for Value {
             Value::Option(Some(value)) => write!(f, "some({})", format_element(value)),
             Value::Option(None) => write!(f, "none"),
             Value::Result(Ok(value)) => write!(f, "ok({})", format_element(value)),
+             Value::Closure(_) => write!(f, "<lambda>"),
             Value::Result(Err(message)) => write!(f, "fail({message:?})"),
             Value::Function(name) => write!(f, "<function {name}>"),
             Value::Unit => Ok(()),
         }
     }
+}
+
+// `function(n) -> n + limit`: the lambda and a copy of each outer variable it mentions, taken when the lambda was evaluated. 
+// Later changes to those variables do not reach it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Closure {
+    pub lambda: usize, // Identifies the lambda in the program (the address of its node); the global scope keeps the node itself, see `Scope::register_lambda`.
+    pub captured: Vec<(String, Value)>,
 }

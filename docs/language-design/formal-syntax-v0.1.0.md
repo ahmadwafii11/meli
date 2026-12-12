@@ -863,8 +863,19 @@ primary_expression =
       literal
     | Identifier
     | grouping_expression
-    | array_expression ;
+    | array_expression
+    | lambda_expression ;
+
+lambda_expression =
+    Function, LeftParen,
+    [ lambda_parameter, { Comma, lambda_parameter } ],
+    RightParen, Arrow, expression ;
+
+lambda_parameter =
+    Identifier, [ Colon, type_expression ] ;
 ```
+
+Badan lambda adalah satu `expression` dan membentang sejauh mungkin ke kanan (ia berhenti di koma, `)`, `]`, atau akhir baris). Di dalam tipe fungsi, `nothing` boleh menjadi tipe hasil: `Function[i32 -> nothing]`.
 
 ### 5.11. Grouping Expression
 

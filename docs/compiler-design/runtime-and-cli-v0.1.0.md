@@ -152,6 +152,13 @@ Operan dan argumen fungsi dievaluasi dari kiri ke kanan. Nilai sebuah deklarasi 
 - `sort_by` menghitung kunci tiap elemen sekali, lalu mengurutkan stabil menurut kunci (f32: `NaN` terakhir). `sort_with` memakai merge sort buatan sendiri yang stabil dan tidak panic bila pembanding tidak konsisten (hasil urutannya saja yang tidak bermakna); error runtime di dalam fungsi menghentikan pengurutan dan list tidak berubah. Versi di tempat mengurutkan salinan lalu menuliskannya kembali, karena fungsi pengguna berjalan di tengah pengurutan.
 - `sum` list `i32` memakai penjumlahan bertanda dengan `IntegerOverflow`. `sum` list kosong adalah `EmptySum`: interpreter tidak membawa tipe, jadi tidak dapat memilih antara `0` dan `0.0`. `min`/`max` mengabaikan `NaN` kecuali semua `NaN`. `count(String, "")` adalah `EmptySearch`. `unique` membandingkan dengan kesamaan nilai (kuadratik; `NaN` tidak sama dengan `NaN`, jadi semua `NaN` dipertahankan).
 
+### 5.8c-5. Lambda dan closure (Tahap 21)
+
+- Mengevaluasi lambda menghasilkan `Value::Closure`: kunci lambda (alamat nodenya di AST) dan salinan nilai setiap variabel atau konstanta luar yang disebut badannya (parameter dan fungsi tidak disalin; fungsi dicari lewat nama). Node lambda dicatat di scope global (`Scope::register_lambda`) karena `Value` tidak membawa lifetime AST.
+- Memanggil closure membuat scope baru di bawah scope global, mengisinya dengan nilai salinan lalu parameter, dan mengevaluasi badan. Variabel pemanggil tidak terlihat. Kedalaman panggilan dihitung seperti fungsi biasa (batas 1000).
+- Karena nilai disalin saat pembuatan, mengubah `var` sesudahnya tidak berpengaruh pada closure, dan setiap putaran loop membuat closure sendiri.
+- `map`, `filter`, `reduce`, `min_by`, `max_by` memanggil fungsi untuk tiap elemen dari kiri ke kanan; error runtime menghentikan program. `min_by`/`max_by` memilih kunci terbaik pertama dan mengabaikan kunci `NaN` kecuali semuanya `NaN` (lalu elemen pertama).
+
 ### 5.8d. Option dan Result
 
 - Dua varian `Value`: `Option(Option<Box<Value>>)` dan `Result(Result<Box<Value>, String>)`. Semantik nilai; `==`/`!=` membandingkan isi.

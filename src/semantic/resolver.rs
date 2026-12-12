@@ -22,7 +22,7 @@ enum Mutation {
     Other(&'static str),
 }
 
-pub const BUILTIN_FUNCTIONS: [(&str, Arity); 62] = [
+pub const BUILTIN_FUNCTIONS: [(&str, Arity); 67] = [
     ("length", Arity::Exactly(1)),
     ("text", Arity::Exactly(1)),
     ("zeros", Arity::Any),
@@ -85,6 +85,11 @@ pub const BUILTIN_FUNCTIONS: [(&str, Arity); 62] = [
     ("max", Arity::Exactly(1)),
     ("count", Arity::Exactly(2)),
     ("unique", Arity::Exactly(1)),
+    ("map", Arity::Exactly(2)),
+    ("filter", Arity::Exactly(2)),
+    ("reduce", Arity::Exactly(3)),
+    ("min_by", Arity::Exactly(2)),
+    ("max_by", Arity::Exactly(2)),
 ];
 
 #[derive(Clone, Copy)]
@@ -384,6 +389,16 @@ impl Resolver {
                 for element in &node.elements {
                     self.visit_expression(element);
                 }
+            }
+            Expression::Lambda(node) => {
+                // The parameters live in a scope of their own; the body sees the variables around the lambda, which the closure copies when it is made.
+                self.in_scope(false, |this| {
+                    for parameter in &node.parameters {
+                        this.declare(&parameter.name, SymbolKind::Variable { mutable: false });
+                    }
+
+                    this.visit_expression(&node.body);
+                });
             }
             Expression::Interpolated(node) => {
                 for part in &node.parts {

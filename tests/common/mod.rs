@@ -52,6 +52,18 @@ pub fn expr(e: &Expression) -> String {
         Expression::Index(i) => format!("(index {} {})", expr(&i.target), expr(&i.index)),
         Expression::Grouping(g) => format!("(group {})", expr(&g.expression)),
         Expression::Range(r) => format!("(range {} {})", expr(&r.start), expr(&r.end)),
+        Expression::Lambda(l) => {
+            let parameters: Vec<String> = l
+                .parameters
+                .iter()
+                .map(|p| match &p.type_annotation {
+                    Some(annotation) => format!("{}:{}", p.name.name, ty(annotation)),
+                    None => p.name.name.clone(),
+                })
+                .collect();
+
+            format!("(lambda ({}) {})", parameters.join(" "), expr(&l.body))
+        }
         Expression::Interpolated(i) => {
             let mut s = String::from("(interp");
             for part in &i.parts {

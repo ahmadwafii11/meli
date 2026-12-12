@@ -863,10 +863,10 @@ if err != nil {
 
 Nama fungsi yang sudah didefinisikan boleh dipakai sebagai nilai: disimpan di variabel,
 dikirim sebagai argumen, dikembalikan, atau ditaruh di list. Tipenya `Function[A, B -> R]`
-(parameter, lalu `->`, lalu hasil), dan memanggilnya sama dengan memanggil fungsi biasa. Hanya
-fungsi bernama yang berhasil (tidak ada fungsi anonim), dan fungsi tanpa `returns` belum bisa
-jadi nilai. Fungsi tidak bisa dibandingkan dengan `is equal to`; `show` mencetak
-`<function nama>`. Fungsi MeliLang tidak menangkap variabel luar, jadi tidak ada closure.
+(parameter, lalu `->`, lalu hasil), dan memanggilnya sama dengan memanggil fungsi biasa. Fungsi
+tanpa `returns` juga bisa, dengan tipe hasil `nothing`: `Function[i32 -> nothing]`. Fungsi tidak
+bisa dibandingkan dengan `is equal to`; `show` mencetak `<function nama>`. Fungsi bernama
+MeliLang tidak melihat variabel di luarnya.
 
 Dengan itu, `sort_by(xs, kunci)` mengurutkan menurut kunci (fungsi satu elemen yang
 mengembalikan `i32`, `f32`, `String`, atau `char`) dan `sort_with(xs, banding)` memakai fungsi
@@ -929,6 +929,81 @@ Python, JavaScript, Rust, dan Go semuanya memakai fungsi anonim (`lambda`, `=>`,
 `func`); MeliLang belum punya, sehingga fungsinya harus didefinisikan dulu dengan nama. Di
 JavaScript dan Go, pembandingnya mengembalikan angka atau `bool` tanpa pemeriksaan tipe saat
 compile, sedangkan MeliLang memeriksa tipe fungsi itu sebelum program berjalan.
+
+### Fungsi anonim, closure, `map`, `filter`, `reduce`
+
+Fungsi anonim (lambda) ditulis `function(parameter) -> ekspresi`; badannya satu ekspresi dan
+hasilnya adalah nilai ekspresi itu. Tipe parameter boleh dihilangkan bila konteksnya sudah
+memberi tahu (argumen `map`, `filter`, `reduce`, `sort_by`, `min_by`, ..., atau `let f:
+Function[i32 -> i32] be function(n) -> n * 2`); di tempat lain tipenya wajib ditulis. Badan lambda
+membentang sejauh mungkin ke kanan sampai koma atau kurung penutup.
+
+Lambda adalah closure yang **menangkap nilai**: ia menyalin variabel luar yang dipakainya pada saat
+lambda dibuat, jadi mengubah `var` sesudahnya tidak mempengaruhi lambda, dan lambda tidak bisa
+mengubah variabel luar. Ini sejalan dengan semantik nilai MeliLang, di mana `set` dan assign selalu
+menyalin. Lambda yang dibuat di dalam fungsi boleh dipakai setelah fungsi itu selesai. Lambda
+dicetak `<lambda>` oleh `show`.
+
+Fungsi tingkat tinggi (`x` boleh `List` atau `Array`, hasilnya `List` baru):
+`map(x, f)`, `filter(x, syarat)`, `reduce(x, awal, gabung)` (lipatan dari kiri dengan nilai awal,
+jadi list kosong menghasilkan `awal`), serta `min_by(x, kunci)` dan `max_by(x, kunci)` yang
+mengembalikan `Option` (`none` bila kosong; bila seri, yang pertama menang).
+
+**MeliLang**
+```text
+let numbers: List[i32] be [1, 2, 3, 4, 5, 6]
+let bonus be 10
+
+show map(numbers, function(n) -> n * n)                       # [1, 4, 9, 16, 25, 36]
+show filter(numbers, function(n) -> n % 2 is equal to 0)      # [2, 4, 6]
+show reduce(numbers, 0, function(total, n) -> total + n)      # 21
+show map(numbers, function(n) -> n + bonus)                   # [11, 12, 13, 14, 15, 16]
+
+let names: List[String] be ["Ann", "Robert", "Li", "Rasmus", "Alejandro"]
+
+show max_by(names, function(name) -> length(name))            # some("Alejandro")
+show min_by(names, function(name) -> length(name))            # some("Li")
+
+define function adder(k: i32) returns Function[i32 -> i32]:
+    return function(n) -> n + k
+
+show adder(5)(1)                                              # 6
+```
+
+**Python**
+```python
+[n * n for n in numbers]                  # atau list(map(lambda n: n * n, numbers))
+[n for n in numbers if n % 2 == 0]
+functools.reduce(lambda total, n: total + n, numbers, 0)
+max(names, key=lambda name: len(name))
+```
+
+**JavaScript**
+```javascript
+numbers.map(n => n * n);
+numbers.filter(n => n % 2 === 0);
+numbers.reduce((total, n) => total + n, 0);
+names.reduce((a, b) => (b.length > a.length ? b : a));
+```
+
+**Rust**
+```rust
+numbers.iter().map(|n| n * n).collect::<Vec<_>>();
+numbers.iter().filter(|n| *n % 2 == 0).collect::<Vec<_>>();
+numbers.iter().fold(0, |total, n| total + n);
+names.iter().max_by_key(|name| name.len());
+```
+
+**Go**
+```go
+// Go tidak punya map/filter/reduce bawaan; biasanya ditulis dengan loop, atau dengan paket slices dan fungsi generik buatan sendiri.
+slices.MaxFunc(names, func(a, b string) int { return cmp.Compare(len(a), len(b)) })
+```
+
+Python dan JavaScript menangkap *variabel* (lambda melihat nilai terbaru), Rust meminjam atau
+memindahkan variabel, sedangkan MeliLang menyalin *nilainya* saat lambda dibuat. Lambda MeliLang
+hanya berisi satu ekspresi seperti `lambda` Python; untuk badan yang lebih panjang, definisikan
+fungsi bernama lalu pakai namanya sebagai nilai.
 
 ### Pencocokan pola: `match`
 
@@ -1125,7 +1200,7 @@ eksternal, dan bentuknya baru dicek saat berjalan.
 - Literal string atau kurung kurawal di dalam `{...}` pada interpolasi (taruh dulu di variabel), dan perbandingan urutan string (`is less than`).
 - Operasi folder dan hapus file.
 - Pola bersarang atau pola literal di `match` (mis. `some(some(x))`, `case 0:`), `match` sebagai ekspresi, operator perambatan galat (`?`), tipe galat buatan sendiri (`Result[T, E]`), `map`, dan `and_then`.
-- Fungsi anonim (`lambda`) dan closure, `map`, `filter`, `reduce`, `min_by`, `max_by`, serta fungsi tanpa `returns` sebagai nilai.
+- Lambda dengan badan lebih dari satu ekspresi, lambda yang memanggil dirinya sendiri, `for_each`, `any`, `all`, `zip`, dan `flat_map`.
 - Konversi tipe eksplisit antara `i32` dan `f32`.
 - Struct dan modul bawaan. Baris `use ml` hanya mencatat nama modul.
 
@@ -1180,6 +1255,8 @@ CI (GitHub Actions) menjalankan ketiganya, lalu menjalankan semua program di `ex
 | 18 | `remove_at`, `insert_at`, `contains`, `index_of`, `slice`; `append`/`pop` pada `xs[i]` | selesai |
 | 19 | `sort`, `reverse`, `sorted`, `reversed`, `extend`; `Array[List[T], N]` | selesai |
 | 20 | Fungsi sebagai nilai (`Function[A -> R]`), `sort_by`/`sort_with`, `sum`/`min`/`max`/`count`/`unique` untuk list | selesai |
+| 21 | Lambda (`function(n) -> ...`), closure (menangkap nilai), `map`, `filter`, `reduce`, `min_by`, `max_by`, fungsi tanpa hasil sebagai nilai | selesai |
+| 22 | 	Lambda berblok (`function(n) returns T:`), lambda bernama dan rekursif, variabel tangkapan baca-saja, `for_each`, `any`, `all`, `flat_map`, `zip_with` | tahap selanjutnya |
 
 ## Lisensi
 

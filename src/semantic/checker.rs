@@ -114,9 +114,14 @@ enum ValueFunction {
     Max,
     Count,
     Unique,
+    Map,
+    Filter,
+    Reduce,
+    MinBy,
+    MaxBy,
 }
 
-const VALUE_FUNCTIONS: [(&str, ValueFunction); 41] = [
+const VALUE_FUNCTIONS: [(&str, ValueFunction); 46] = [
     ("some", ValueFunction::Present),
     ("none", ValueFunction::Absent),
     ("ok", ValueFunction::Success),
@@ -158,6 +163,11 @@ const VALUE_FUNCTIONS: [(&str, ValueFunction); 41] = [
     ("max", ValueFunction::Max),
     ("count", ValueFunction::Count),
     ("unique", ValueFunction::Unique),
+    ("map", ValueFunction::Map),
+    ("filter", ValueFunction::Filter),
+    ("reduce", ValueFunction::Reduce),
+    ("min_by", ValueFunction::MinBy),
+    ("max_by", ValueFunction::MaxBy),
 ];
 
 impl ValueFunction {
@@ -279,7 +289,10 @@ impl Checker {
                     .iter()
                     .map(|parameter| self.resolve_type(parameter))
                     .collect();
-                let result = self.resolve_type(&function.result);
+                let result = match function.result.as_ref() {
+                    TypeExpression::Named(named) if named.name == "nothing" => Type::Unit,
+                    other => self.resolve_type(other),
+                };
 
                 Type::Function(parameters, Box::new(result))
             }
@@ -751,6 +764,17 @@ impl Checker {
             return found;
         }
 
+        // A lambda takes the types of its parameters from the function type expected here.
+        if let Expression::Lambda(node) = expression {
+            if let Type::Function(parameters, result) = expected {
+                return self.check_lambda(node, Some((parameters, result)));
+            }
+
+            if expected.is_error() {
+                return self.check_lambda(node, None);
+            }
+        }
+
         // After a bad type, `[]` is not reported again.
         if let (Type::Error, Expression::Array(node)) = (expected, expression) {
             if node.elements.is_empty() {
@@ -825,20 +849,7 @@ impl Checker {
             Expression::Identifier(node) => match self.scopes.lookup(&node.name) {
                 Some(lookup) => match lookup.symbol {
                     Entry::Value(ty) => ty,
-                    Entry::Function { params, ret } => {
-                        if ret == Type::Unit {
-                            self.error(
-                                SemanticErrorKind::FunctionWithoutResult {
-                                    name: node.name.clone(),
-                                },
-                                node.span,
-                            );
-
-                            Type::Error
-                        } else {
-                            Type::Function(params, Box::new(ret))
-                        }
-                    }
+                    Entry::Function { params, ret } => Type::Function(params, Box::new(ret)),
                     Entry::Builtin(_) | Entry::Module => {
                         self.error(
                             SemanticErrorKind::NotAValue {
@@ -875,6 +886,7 @@ impl Checker {
                 Type::Range
             }
             Expression::Array(node) => self.check_array(node),
+            Expression::Lambda(node) => self.check_lambda(node, None),
             Expression::Interpolated(node) => {
                 for part in &node.parts {
                     if let StringPart::Expression(expression) = part {
@@ -1504,6 +1516,7 @@ impl Checker {
                 self.check_ordering_function(function, call)
             }
             Min | Max | Count | Unique => self.check_statistics(function, call),
+            Map | Filter | Reduce | MinBy | MaxBy => self.check_higher_order(function, call),
             Sort | Reverse | Sorted | Reversed | Extend => {
                 self.check_sequence_operation(function, call)
             }
@@ -1527,6 +1540,59 @@ impl Checker {
                 }
             }
         }
+    }
+
+    // `function(a: i32, b) -> expression`. `expected` gives the types the context asks for; an expected result of `Error` means that any result will do.
+    fn check_lambda(
+        &mut self,
+        node: &LambdaExpression,
+        expected: Option<(&[Type], &Type)>,
+    ) -> Type {
+        let mut parameters = Vec::with_capacity(node.parameters.len());
+
+        for (position, parameter) in node.parameters.iter().enumerate() {
+            let given = expected.and_then(|(types, _)| types.get(position));
+
+            let ty = match (&parameter.type_annotation, given) {
+                (Some(annotation), _) => self.resolve_type(annotation),
+                (None, Some(ty)) => ty.clone(),
+                // A wrong number of parameters is reported where the types are compared.
+                (None, None) if expected.is_some() => Type::Error,
+                (None, None) => {
+                    self.error(
+                        SemanticErrorKind::LambdaParameterNeedsType {
+                            name: parameter.name.name.clone(),
+                        },
+                        parameter.span,
+                    );
+
+                    Type::Error
+                }
+            };
+
+            parameters.push(ty);
+        }
+
+        let wanted = expected
+            .map(|(_, result)| result.clone())
+            .filter(|result| !result.is_error() && *result != Type::Unit);
+
+        let mut body = Type::Error;
+
+        self.in_scope(false, |this| {
+            for (parameter, ty) in node.parameters.iter().zip(&parameters) {
+                this.declare(&parameter.name.name, Entry::Value(ty.clone()));
+            }
+
+            body = match &wanted {
+                Some(result) => this.check_against(&node.body, result),
+                // A call to a function that returns nothing is a fine body: the lambda
+                // then returns nothing too.
+                None => this.check_expression(&node.body),
+            };
+        });
+
+        Type::Function(parameters, Box::new(body))
     }
 
     // An integer argument of a built-in (an index or a bound).
@@ -1559,7 +1625,6 @@ impl Checker {
             _ => "sorted_with",
         };
         let found = self.value_type(&call.arguments[0]);
-        let given = self.value_type(&call.arguments[1]);
         let element = match &found {
             Type::List(element) => (**element).clone(),
             Type::Array(element, _) if copies => (**element).clone(),
@@ -1578,9 +1643,18 @@ impl Checker {
                     );
                 }
 
+                self.value_type(&call.arguments[1]);
+
                 return if copies { Type::Error } else { Type::Unit };
             }
         };
+        // A lambda takes its parameter types from the elements.
+        let wanted = if matches!(function, SortBy | SortedBy) {
+            Type::Function(vec![element.clone()], Box::new(Type::Error))
+        } else {
+            Type::Function(vec![element.clone(), element.clone()], Box::new(Type::I32))
+        };
+        let given = self.check_against(&call.arguments[1], &wanted);
         let span = call.arguments[1].span();
 
         if !given.is_error() {
@@ -1625,6 +1699,133 @@ impl Checker {
             Type::List(Box::new(element))
         } else {
             Type::Unit
+        }
+    }
+
+    // `map`, `filter`, `reduce`, `min_by` and `max_by`.
+    fn check_higher_order(&mut self, function: ValueFunction, call: &FunctionCall) -> Type {
+        use ValueFunction::*;
+
+        let found = self.value_type(&call.arguments[0]);
+        let element = match &found {
+            Type::List(element) | Type::Array(element, _) => (**element).clone(),
+            other => {
+                if !other.is_error() {
+                    self.error(
+                        SemanticErrorKind::ExpectedKind {
+                            needs: "a List or an Array",
+                            found: other.clone(),
+                        },
+                        call.arguments[0].span(),
+                    );
+                }
+
+                for argument in &call.arguments[1..] {
+                    self.value_type(argument);
+                }
+
+                return match function {
+                    MinBy | MaxBy => Type::Option(Box::new(Type::Error)),
+                    _ => Type::Error,
+                };
+            }
+        };
+
+        match function {
+            Map | MinBy | MaxBy => {
+                let wanted = Type::Function(vec![element.clone()], Box::new(Type::Error));
+                let argument = &call.arguments[1];
+                let given = self.check_against(argument, &wanted);
+                let key_name = if function == MinBy {
+                    "min_by"
+                } else {
+                    "max_by"
+                };
+                let complaint = |found: Type, element: Type| {
+                    if function == Map {
+                        SemanticErrorKind::InvalidMappingFunction { element, found }
+                    } else {
+                        SemanticErrorKind::InvalidKeyFunction {
+                            function: key_name,
+                            element,
+                            found,
+                        }
+                    }
+                };
+
+                let Type::Function(parameters, result) = &given else {
+                    if !given.is_error() {
+                        self.error(complaint(given.clone(), element.clone()), argument.span());
+                    }
+
+                    return match function {
+                        Map => Type::Error,
+                        _ => Type::Option(Box::new(element)),
+                    };
+                };
+
+                let fits = parameters.len() == 1 && element.matches(&parameters[0]);
+                let sortable = function == Map
+                    || matches!(
+                        **result,
+                        Type::I32 | Type::F32 | Type::String | Type::Char | Type::Error
+                    );
+
+                if !fits || !sortable {
+                    self.error(complaint(given.clone(), element.clone()), argument.span());
+                }
+
+                if function == Map {
+                    return if fits {
+                        Type::List(result.clone())
+                    } else {
+                        Type::Error
+                    };
+                }
+
+                Type::Option(Box::new(element))
+            }
+            Filter => {
+                let expected = Type::Function(vec![element.clone()], Box::new(Type::Bool));
+                let argument = &call.arguments[1];
+                let given = self.check_against(argument, &expected);
+
+                if !expected.matches(&given) {
+                    self.error(
+                        SemanticErrorKind::ArgumentTypeMismatch {
+                            function: "filter".to_string(),
+                            position: 2,
+                            expected,
+                            found: given,
+                        },
+                        argument.span(),
+                    );
+                }
+
+                Type::List(Box::new(element))
+            }
+            _ => {
+                // reduce(items, start, combine): `combine` takes the running value and an item.
+                let start = self.value_type(&call.arguments[1]);
+                let expected =
+                    Type::Function(vec![start.clone(), element], Box::new(start.clone()));
+                let argument = &call.arguments[2];
+                let given = self.check_against(argument, &expected);
+
+                if !expected.matches(&given) {
+                    self.error(
+                        SemanticErrorKind::ArgumentTypeMismatch {
+                            function: "reduce".to_string(),
+                            position: 3,
+                            expected,
+                            found: given,
+                        },
+                        argument.span(),
+                    );
+                }
+
+                start
+            }
         }
     }
 
@@ -2201,7 +2402,8 @@ impl Checker {
     }
 }
 
-// What `t[i]` gives for a tensor of this shape: an f32 for a vector, otherwise a tensor with the first dimension removed.
+// What `t[i]` gives for a tensor of this shape: an f32 for a vector, otherwise
+// a tensor with the first dimension removed.
 fn tensor_row(shape: &[usize]) -> Type {
     if shape.len() == 1 {
         Type::F32
