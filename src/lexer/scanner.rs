@@ -9,11 +9,11 @@ use crate::span::{Position, Span};
 // Converts MeliLang source code into a token stream
 pub struct Lexer<'src> {
     cursor: Cursor<'src>,
-    pending: VecDeque<Result<Token, LexerError>>, // Queued results returned before scanning anything new. Holds Indent, Dedent, the synthetic end-of-file Newline, and indentation errors, in source order.
-    indentation_stack: Vec<usize>,                // Open indentation levels; always starts with 0
+    pending: VecDeque<Result<Token, LexerError>>,// Queued results returned before scanning anything new. Holds Indent, Dedent,the synthetic end-of-file Newline, and indentation errors, in source order.
+    indentation_stack: Vec<usize>, // Open indentation levels; always starts with 0
     indent_char: Option<char>, // ' ' or '\t', fixed by the first indented line of the file
-    at_line_start: bool,       // True until the current line produces its first token
-    eof_emitted: bool,         // Makes Eof stable once it has been reached
+    at_line_start: bool, // True until the current line produces its first token
+    eof_emitted: bool, // Makes Eof stable once it has been reached
 }
 
 impl<'src> Lexer<'src> {
@@ -30,34 +30,22 @@ impl<'src> Lexer<'src> {
     }
 
     // Returns the current source position
-    pub fn position(&self) -> Position {
-        self.cursor.position()
-    }
+    pub fn position(&self) -> Position { self.cursor.position() }
 
     // Returns true if the source has been fully consumed
-    pub fn is_at_end(&self) -> bool {
-        self.cursor.is_at_end()
-    }
+    pub fn is_at_end(&self) -> bool { self.cursor.is_at_end() }
 
     // True when no token or error is queued.
-    fn pending_is_empty(&self) -> bool {
-        self.pending.is_empty()
-    }
+    fn pending_is_empty(&self) -> bool { self.pending.is_empty() }
 
     // Returns the current character without consuming it
-    pub fn peek(&self) -> Option<char> {
-        self.cursor.peek()
-    }
+    pub fn peek(&self) -> Option<char> { self.cursor.peek() }
 
     // Returns the next character without consuming it
-    pub fn peek_next(&self) -> Option<char> {
-        self.cursor.peek_next()
-    }
+    pub fn peek_next(&self) -> Option<char> { self.cursor.peek_next() }
 
     // Consumes and returns the current character
-    pub fn advanced(&mut self) -> Option<char> {
-        self.cursor.advanced()
-    }
+    pub fn advanced(&mut self) -> Option<char> { self.cursor.advanced() }
 
     // Produces the next token, or a lexical error
     pub fn next_token(&mut self) -> Result<Token, LexerError> {
@@ -72,8 +60,7 @@ impl<'src> Lexer<'src> {
         }
 
         loop {
-            // At the start of a line: skip blank and comment-only lines
-            // Then measure indentation and queue Indent, Dedent, or an error.
+            // At the start of a line: skip blank and comment-only lines, then measure indentation and queue Indent, Dedent, or an error.
             if self.at_line_start {
                 self.begin_line();
 
@@ -250,6 +237,20 @@ impl<'src> Lexer<'src> {
     }
 
     // Compares the indentation of a line with code to the open indentation levels.
+    //
+    //   deeper than the current level  -> push the level, queue Indent
+    //   same as the current level      -> nothing
+    //   shallower                      -> pop levels, queue one Dedent per level
+    //
+    // Errors are queued after the Dedent tokens that precede them:
+    //   MixedIndentation    tabs and spaces are mixed on one line, or the line uses
+    //                       the other character than the rest of the file.
+    //
+    //                       The line is then left at the current level.
+    //   InvalidIndentation  the line returns to a level that was never opened.
+    //                       The line stays at the nearest enclosing level.
+    //
+    // Whether an Indent is allowed here at all (it needs a block header before it) is decided by the Parser, not by the Lexer.
     fn start_content_line(&mut self, whitespace_start: Position, whitespace_end: Position) {
         self.at_line_start = false;
 
@@ -350,10 +351,29 @@ impl<'src> Lexer<'src> {
     }
 
     // Scans a numeric literal.
+    //
+    // Accepted forms:
+    //   integer      100
+    //   decimal      0.001
+    //   scientific   1.5e-4, 1e5, 2E+3   (always a FloatLiteral)
+    //
+    // A `.` belongs to the number only when a digit follows it. `..` after digits is never consumed, so `0..100` lexes as 0, `..`, 100.
+    // The sign is not part of the literal; `-` is a separate Minus token.
     fn scan_number(&mut self) -> Result<Token, LexerError> {
         let start = self.cursor.position();
 
         self.consume_digits();
+
+        // `pair.0.1`: after a field dot a number is only an index, never a decimal.
+        let before = self.cursor.text_before(start.offset, 2);
+
+        if before.ends_with('.') && !before.ends_with("..") {
+            let end = self.cursor.position();
+
+            self.at_line_start = false;
+
+            return Ok(self.make_token(TokenKind::IntegerLiteral, start, end));
+        }
 
         let mut is_float = false;
 
@@ -425,6 +445,8 @@ impl<'src> Lexer<'src> {
     }
 
     // Builds an InvalidNumber error for the literal that began at `start`.
+    //
+    // The rest of the malformed literal is consumed first so that the error span covers all of it and the next call to `next_token` does not report a second error for the same text (for example `1.2.3` or `123abc`).
     fn invalid_number(&mut self, start: Position) -> LexerError {
         while let Some(ch) = self.cursor.peek() {
             let continues = ch.is_ascii_alphanumeric()
@@ -447,6 +469,20 @@ impl<'src> Lexer<'src> {
     }
 
     // Scans a string literal (`"..."`) or a character literal (`'...'`).
+    //
+    // Both are single-line and share the same escape sequences:
+    //   \n  \t  \r  \\  \"  \'  \0
+    //
+    // The token lexeme is the original source text, including the quotes and without decoding escapes. 
+    // Decoding is done later, when the Parser builds the AST literal.
+    //
+    // Errors (the earliest one in the source is reported):
+    //   InvalidEscapeSequence    unsupported escape, such as `\x`
+    //   UnterminatedString       no closing `"` before the end of the line
+    //   UnterminatedCharacter    no closing `'` before the end of the line
+    //   InvalidCharacterLiteral  closed, but not exactly one character (`''`, `'AB'`)
+    //
+    // Whatever the error, the rest of the literal up to its closing quote (or the end of the line) is consumed first, so one malformed literal produces exactly one error and the Lexer can continue with the next token.
     fn scan_quoted(&mut self, quote: char) -> Result<Token, LexerError> {
         let start = self.cursor.position();
         let is_char = quote == '\'';
@@ -547,7 +583,6 @@ impl<'src> Lexer<'src> {
     // Inside the quotes, `{{` and `}}` stand for one brace each, `{expression}` holds an expression, and escapes work as in an ordinary string. 
     // The expression is not scanned here: the parser reads it from the lexeme. 
     // This only finds where it starts and ends and rejects what the parser could not read back (a quote, a nested brace, or a comment).
-    //
     // As in `scan_quoted`, the whole literal is consumed even after an error, so one malformed literal gives one error and scanning goes on after it.
     fn scan_format_string(&mut self) -> Result<Token, LexerError> {
         use LexerErrorKind::{InvalidEscapeSequence, InvalidInterpolation};
@@ -729,8 +764,7 @@ impl<'src> Lexer<'src> {
     }
 
     // Scans an operator or delimiter.
-    // Multi-character symbols (`->` and `..`) are recognized before their
-    // shorter prefixes (`-` and `.`), following lexical rule 6 of the Token Specification.
+    // Multi-character symbols (`->` and `..`) are recognized before their shorter prefixes (`-` and `.`), following lexical rule 6 of the Token Specification.
     fn scan_symbol(&mut self) -> Token {
         let start = self.cursor.position();
 
@@ -787,6 +821,7 @@ impl<'src> Lexer<'src> {
             "set" => TokenKind::Set,
             "define" => TokenKind::Define,
             "function" => TokenKind::Function,
+            "struct" => TokenKind::Struct,
             "returns" => TokenKind::Returns,
             "when" => TokenKind::When,
             "otherwise" => TokenKind::Otherwise,
@@ -889,7 +924,8 @@ pub fn tokenize_recovering(source: &str) -> (Vec<Token>, Vec<LexerError>) {
     }
 }
 
-// Scans the whole source. The result always ends with an Eof token.
+// Scans the whole source. 
+// The result always ends with an Eof token. 
 // The first lexical error stops scanning and is returned.
 pub fn tokenize(source: &str) -> Result<Vec<Token>, LexerError> {
     let mut lexer = Lexer::new(source);

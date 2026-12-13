@@ -1,0 +1,56 @@
+# A struct groups named values. It is defined at the top level and built with field names.
+define struct Point:
+    x: f32
+    y: f32
+
+define struct Segment:
+    start: Point
+    finish: Point
+
+define function length_squared(s: Segment) returns f32:
+    let dx be s.finish.x - s.start.x
+    let dy be s.finish.y - s.start.y
+    return dx * dx + dy * dy
+
+var segment be Segment(start: Point(x: 0.0, y: 0.0), finish: Point(x: 3.0, y: 4.0))
+
+show segment
+show length_squared(segment)
+
+# `set` can reach into a struct, a list, or both. Assigning copies, like everything else.
+let before be segment
+set segment.finish.x to 6.0
+
+show before.finish.x
+show segment.finish.x
+
+# A tuple groups values by position: `pair.0`, `pair.1`.
+define function min_max(xs: List[i32]) returns (i32, i32):
+    let low be unwrap(min_by(xs, function(n) -> n))
+    let high be unwrap(max_by(xs, function(n) -> n))
+    return (low, high)
+
+let range be min_max([4, 9, 2, 7])
+
+show range
+show f"from {range.0} to {range.1}"
+
+# zip, enumerate, take and drop work on lists and make lists of tuples.
+let names: List[String] be ["Ann", "Bo", "Cy"]
+let scores: List[i32] be [90, 72, 85]
+
+show zip(names, scores)
+
+repeat for each entry in enumerate(names):
+    show f"{entry.0}: {entry.1}"
+
+show take(scores, 2)
+show drop(scores, 2)
+
+# Structs can be compared with `is equal to`, and kept in lists.
+var people: List[Segment] be []
+append(people, segment)
+append(people, before)
+
+show people[0] is equal to people[1]
+show length(people)

@@ -5,7 +5,14 @@ use crate::span::Span;
 pub enum TypeExpression {
     Named(NamedType),
     Generic(GenericType),
-    Function(FunctionType), // `Function[i32, -> bool]`
+    Function(FunctionType), // `Function[i32, i32 -> bool]`
+    Tuple(TupleType), // `(i32, String)`: two or more types.
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct TupleType {
+    pub elements: Vec<TypeExpression>,
+    pub span: Span,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -40,6 +47,7 @@ impl TypeExpression {
             TypeExpression::Named(named) => named.span,
             TypeExpression::Generic(generic) => generic.span,
             TypeExpression::Function(function) => function.span,
+            TypeExpression::Tuple(tuple) => tuple.span,
         }
     }
 }

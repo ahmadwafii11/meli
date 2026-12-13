@@ -8,4 +8,4 @@ pub use error::{SemanticError, SemanticErrorKind};
 pub use resolver::analyze;
 pub use scope::{Symbol, SymbolKind};
 pub use checker::{check, check_types};
-pub use types::Type;
+pub use types::{StructType, Type};

@@ -77,6 +77,13 @@ impl<'src> Cursor<'src> {
         Some(ch)
     }
 
+    // The text just before `offset`, at most `count` bytes (fewer at the start of the source).
+    pub fn text_before(&self, offset: usize, count: usize) -> &'src str {
+        let from = offset.saturating_sub(count);
+
+        self.source.get(from..offset).unwrap_or("")
+    }
+
     // Returns a source slice using a Span
     pub fn slice(&self, start: Position, end: Position) -> Option<&'src str> {
         self.source.get(start.offset..end.offset)

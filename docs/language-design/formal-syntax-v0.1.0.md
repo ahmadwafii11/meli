@@ -220,7 +220,10 @@ assignment_statement =
 
 assignment_target =
     Identifier,
-    { index_suffix } ;
+    { index_suffix | field_suffix } ;
+
+field_suffix =
+    Dot, ( Identifier | IntegerLiteral ) ;
 ```
 
 Contoh:
@@ -237,7 +240,7 @@ set scores[2] to 0.5
 set grid[1][0] to 7
 ```
 
-Hanya identifier yang dapat diindeks di sisi kiri `set`; `set f(x)[0] to 1` adalah syntax error.
+Hanya identifier yang dapat diindeks atau diakses field-nya di sisi kiri `set`; `set f(x)[0] to 1` adalah syntax error. Langkah indeks dan field boleh dicampur: `set garis.akhir.x to 1.0`, `set titik[2].y to 0.0`, `set pasangan.1[0] to 5` (Tahap 23).
 
 Validasi apakah identifier telah dideklarasikan dan bersifat mutable (`var`) dilakukan pada semantic analysis.
 
@@ -287,6 +290,28 @@ Ketentuan:
 - Parameter wajib dipisahkan dengan koma.
 - Trailing comma belum didukung pada v0.1.0.
 - Deklarasi fungsi ditulis dalam satu logical line sebelum block.
+
+### 4.5a. Struct Definition (Tahap 23)
+
+```ebnf
+struct_definition =
+    Define, Struct, Identifier, Colon, Newline, Indent,
+    field_declaration, { field_declaration },
+    Dedent ;
+
+field_declaration =
+    Identifier, Colon, type_expression, Newline ;
+```
+
+Contoh:
+
+```meli
+define struct Point:
+    x: f32
+    y: f32
+```
+
+Struct hanya boleh didefinisikan di tingkat atas program (diperiksa oleh name resolution, `StructNotAtTopLevel`) dan harus punya sedikitnya satu field. Nama field tidak boleh kata cadangan (mis. `to`).
 
 ### 4.6. Block Structure
 
@@ -854,7 +879,14 @@ make_scores()[2]
 
 Suffix dapat dirangkai dan dicampur, dibaca dari kiri ke kanan: `f(x)[0](y)` adalah panggilan dari elemen pertama hasil `f(x)`.
 
-Pada v0.1.0, method call dan member access belum menjadi bagian dari grammar postfix.
+Akses field ditambahkan pada Tahap 23:
+
+```ebnf
+field_access =
+    Dot, ( Identifier | IntegerLiteral ) ;
+```
+
+`p.x` membaca field struct, `pair.0` membaca posisi tuple, dan keduanya dapat dirangkai dengan indeks dan panggilan: `a.b[0].c`, `op.run(41)`. Method call (`p.panjang()`) tidak ada: `p.run(41)` memanggil nilai fungsi yang disimpan di field `run`.
 
 ### 5.10. Primary Expression
 
@@ -864,7 +896,19 @@ primary_expression =
     | Identifier
     | grouping_expression
     | array_expression
+    | tuple_expression
     | lambda_expression ;
+
+(* Tahap 23. Tuple punya dua elemen atau lebih; `(x)` tetap grouping. *)
+tuple_expression =
+    LeftParen, expression, Comma, expression, { Comma, expression }, RightParen ;
+
+(* Tahap 23. Dikenali bila argumen pertama berbentuk `Identifier Colon`;
+   semua argumen harus bernama. Callee harus sebuah Identifier. *)
+struct_literal =
+    Identifier, LeftParen,
+    Identifier, Colon, expression, { Comma, Identifier, Colon, expression },
+    RightParen ;
 
 lambda_expression =
     Function, [ Identifier ], LeftParen,
@@ -986,7 +1030,13 @@ Grammar:
 type_expression =
       named_type
     | generic_type
-    | function_type ;
+    | function_type
+    | tuple_type ;
+
+(* Tahap 23: `(i32, String)`, dua tipe atau lebih. *)
+tuple_type =
+    LeftParen, type_expression, Comma, type_expression,
+    { Comma, type_expression }, RightParen ;
 
 (* Hanya nama "Function" membentuk function_type. *)
 function_type =

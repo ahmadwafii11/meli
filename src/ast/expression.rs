@@ -14,6 +14,9 @@ pub enum Expression {
     Array(ArrayExpression),
     Interpolated(InterpolatedString),
     Lambda(Box<LambdaExpression>),
+    Tuple(TupleExpression),
+    Field(FieldExpression),
+    Struct(StructLiteral),
 }
 
 impl Expression {
@@ -30,30 +33,74 @@ impl Expression {
             Expression::Array(node) => node.span,
             Expression::Interpolated(node) => node.span,
             Expression::Lambda(node) => node.span,
+            Expression::Tuple(node) => node.span,
+            Expression::Field(node) => node.span,
+            Expression::Struct(node) => node.span,
         }
     }
 
-    // `xs` or `xs[i][j]`: the variable at the root and the index expressions, outermost first. 
+    // `xs`, `xs[i][j]` or `p.items[i].name`: the variable at the root and the steps from it, outermost first. 
     // None when the expression is not such a place (a call, a literal, ...).
-    pub fn as_place(&self) -> Option<(&Identifier, Vec<&Expression>)> {
-        let mut indices = Vec::new();
+    pub fn as_place(&self) -> Option<(&Identifier, Vec<PlaceStep<'_>>)> {
+        let mut steps = Vec::new();
         let mut current = self;
 
         loop {
             match current {
                 Expression::Identifier(root) => {
-                    indices.reverse();
+                    steps.reverse();
 
-                    return Some((root, indices));
+                    return Some((root, steps));
                 }
                 Expression::Index(node) => {
-                    indices.push(node.index.as_ref());
+                    steps.push(PlaceStep::Index(node.index.as_ref()));
+                    current = node.target.as_ref();
+                }
+                Expression::Field(node) => {
+                    steps.push(PlaceStep::Field(&node.field));
                     current = node.target.as_ref();
                 }
                 _ => return None,
             }
         }
     }
+}
+
+// One step from a variable to a part of it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum PlaceStep<'a> {
+    Index(&'a Expression),
+    Field(&'a Identifier),
+}
+
+// `(1, "a")`: two or more elements.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TupleExpression {
+    pub elements: Vec<Expression>,
+    pub span: Span,
+}
+
+// `p.x` or `pair.0`; for a tuple the name is the digits of the position.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FieldExpression {
+    pub target: Box<Expression>,
+    pub field: Identifier,
+    pub span: Span,
+}
+
+// `Point(x: 1.0, y: 2.0)`
+#[derive(Debug, Clone, PartialEq)]
+pub struct StructLiteral {
+    pub name: Identifier,
+    pub fields: Vec<FieldInit>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct FieldInit {
+    pub name: Identifier,
+    pub value: Expression,
+    pub span: Span,
 }
 
 #[derive(Debug, Clone, PartialEq)]

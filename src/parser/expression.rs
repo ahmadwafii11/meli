@@ -180,8 +180,49 @@ impl Parser {
             let start = expression.span().start;
 
             match self.peek_kind() {
+                TokenKind::Dot => {
+                    self.advance();
+
+                    if !matches!(
+                        self.peek_kind(),
+                        TokenKind::Identifier | TokenKind::IntegerLiteral
+                    ) {
+                        return Err(self.error_here(ParseErrorKind::InvalidFieldName {
+                            found: self.found(),
+                        }));
+                    }
+
+                    let token = self.advance();
+
+                    expression = Expression::Field(FieldExpression {
+                        target: Box::new(expression),
+                        field: Identifier {
+                            name: token.lexeme,
+                            span: token.span,
+                        },
+                        span: self.span_from(start),
+                    });
+                }
                 TokenKind::LeftParen => {
                     self.advance();
+
+                    // `Point(x: 1, y: 2)`: arguments with names make a struct value.
+                    if let Expression::Identifier(name) = &expression {
+                        if self.check(TokenKind::Identifier)
+                            && self.peek_kind_at(1) == TokenKind::Colon
+                        {
+                            let name = name.clone();
+                            let fields = self.parse_field_inits()?;
+
+                            expression = Expression::Struct(StructLiteral {
+                                name,
+                                fields,
+                                span: self.span_from(start),
+                            });
+
+                            continue;
+                        }
+                    }
 
                     let arguments = self.parse_expression_list(TokenKind::RightParen)?;
 
@@ -211,6 +252,39 @@ impl Parser {
         }
 
         Ok(expression)
+    }
+
+    // `name: expression { "," name: expression } ")"`, after the `(`.
+    fn parse_field_inits(&mut self) -> Result<Vec<FieldInit>, ParseError> {
+        let mut fields = Vec::new();
+
+        loop {
+            let start = self.start_position();
+
+            if !(self.check(TokenKind::Identifier) && self.peek_kind_at(1) == TokenKind::Colon) {
+                return Err(self.error_here(ParseErrorKind::MixedFieldArguments));
+            }
+
+            let name = self.parse_identifier("a field name")?;
+
+            self.advance(); // :
+
+            let value = self.parse_expression()?;
+
+            fields.push(FieldInit {
+                name,
+                value,
+                span: self.span_from(start),
+            });
+
+            if !self.eat(TokenKind::Comma) {
+                break;
+            }
+        }
+
+        self.expect_closing(TokenKind::RightParen, ")")?;
+
+        Ok(fields)
     }
 
     // Comma-separated expressions up to (not including) `close`.
@@ -366,6 +440,22 @@ impl Parser {
                 self.advance();
 
                 let inner = self.parse_expression()?;
+
+                // `(a, b)` is a tuple.
+                if self.check(TokenKind::Comma) {
+                    let mut elements = vec![inner];
+
+                    while self.eat(TokenKind::Comma) {
+                        elements.push(self.parse_expression()?);
+                    }
+
+                    self.expect_closing(TokenKind::RightParen, ")")?;
+
+                    return Ok(Expression::Tuple(TupleExpression {
+                        elements,
+                        span: self.span_from(start),
+                    }));
+                }
 
                 self.expect_closing(TokenKind::RightParen, ")")?;
 

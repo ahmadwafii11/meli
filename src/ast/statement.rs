@@ -1,5 +1,6 @@
 use super::expression::{Expression, Identifier};
 use super::types::TypeExpression;
+
 use crate::span::Span;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -14,6 +15,7 @@ pub enum Statement {
     ConstantDeclaration(ConstantDeclaration),
     Assignment(Assignment),
     FunctionDefinition(FunctionDefinition),
+    StructDefinition(StructDefinition),
     Conditional(Conditional),
     Match(MatchStatement),
     ForLoop(ForLoop),
@@ -33,6 +35,7 @@ impl Statement {
             Statement::ConstantDeclaration(node) => node.span,
             Statement::Assignment(node) => node.span,
             Statement::FunctionDefinition(node) => node.span,
+            Statement::StructDefinition(node) => node.span,
             Statement::Conditional(node) => node.span,
             Statement::Match(node) => node.span,
             Statement::ForLoop(node) => node.span,
@@ -65,12 +68,34 @@ pub struct ConstantDeclaration {
     pub span: Span,
 }
 
-// `set x to 2`, or `set xs[0][1] to 2` when `indices` is not empty.
+// `set x to 2`, or `set xs[0].name to 2` when `path` is not empty.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Assignment {
     pub target: Identifier,
-    pub indices: Vec<Expression>,
+    pub path: Vec<Accessor>,
     pub value: Expression,
+    pub span: Span,
+}
+
+// One step of the target of `set`: `[i]` or `.name`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Accessor {
+    Index(Expression),
+    Field(Identifier),
+}
+
+// `define struct Point:` and one `name: type` line per field.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StructDefinition {
+    pub name: Identifier,
+    pub fields: Vec<FieldDeclaration>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct FieldDeclaration {
+    pub name: Identifier,
+    pub type_annotation: TypeExpression,
     pub span: Span,
 }
 
@@ -119,9 +144,9 @@ pub struct MatchStatement {
     pub span: Span,
 }
 
-// `case some(x)`: and its block
+// `case some(x):` and its block.
 #[derive(Debug, Clone, PartialEq)]
-pub struct  MatchCase {
+pub struct MatchCase {
     pub pattern: Pattern,
     pub body: Block,
     pub span: Span,
@@ -133,6 +158,7 @@ pub struct Pattern {
     pub span: Span,
 }
 
+// A name in a pattern is `None` when it was written as `_`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum PatternKind {
     Some(Option<Identifier>),

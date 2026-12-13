@@ -11,6 +11,8 @@ impl Parser {
             TokenKind::Define => {
                 if self.peek_kind_at(1) == TokenKind::Function {
                     self.parse_function_definition()
+                } else if self.peek_kind_at(1) == TokenKind::Struct {
+                    self.parse_struct_definition()
                 } else {
                     self.parse_constant_declaration()
                 }
@@ -106,11 +108,31 @@ impl Parser {
         self.advance(); // set
 
         let target = self.parse_identifier("a variable name")?;
-        let mut indices = Vec::new();
+        let mut path = Vec::new();
 
-        while self.eat(TokenKind::LeftBracket) {
-            indices.push(self.parse_expression()?);
-            self.expect_closing(TokenKind::RightBracket, "]")?;
+        loop {
+            if self.eat(TokenKind::LeftBracket) {
+                path.push(Accessor::Index(self.parse_expression()?));
+                self.expect_closing(TokenKind::RightBracket, "]")?;
+            } else if self.eat(TokenKind::Dot) {
+                if !matches!(
+                    self.peek_kind(),
+                    TokenKind::Identifier | TokenKind::IntegerLiteral
+                ) {
+                    return Err(self.error_here(ParseErrorKind::InvalidFieldName {
+                        found: self.found(),
+                    }));
+                }
+
+                let token = self.advance();
+
+                path.push(Accessor::Field(Identifier {
+                    name: token.lexeme,
+                    span: token.span,
+                }));
+            } else {
+                break;
+            }
         }
 
         self.expect(TokenKind::To, "`to`")?;
@@ -124,7 +146,7 @@ impl Parser {
 
         Ok(Statement::Assignment(Assignment {
             target,
-            indices,
+            path,
             value,
             span,
         }))
@@ -262,6 +284,66 @@ impl Parser {
             parameters,
             return_type,
             body,
+            span: self.span_from(start),
+        }))
+    }
+
+    // define struct Name ":" NEWLINE INDENT { field ":" type NEWLINE } DEDENT
+    fn parse_struct_definition(&mut self) -> Result<Statement, ParseError> {
+        let start = self.start_position();
+
+        self.advance(); // define
+        self.advance(); // struct
+
+        let name = self.parse_identifier("a struct name")?;
+
+        self.expect_colon()?;
+
+        if !self.eat(TokenKind::Newline) || !self.eat(TokenKind::Indent) {
+            return Err(self.error_here(ParseErrorKind::MissingBlock {
+                found: self.found(),
+            }));
+        }
+
+        let mut fields = Vec::new();
+
+        loop {
+            self.skip_newlines();
+
+            match self.peek_kind() {
+                TokenKind::Dedent => {
+                    self.advance();
+                    break;
+                }
+                TokenKind::Eof => break,
+                _ => {
+                    let field_start = self.start_position();
+                    let field = self.parse_identifier("a field name")?;
+
+                    if !self.eat(TokenKind::Colon) {
+                        return Err(self.error_here(ParseErrorKind::InvalidFunctionDeclaration {
+                            expected: "`:` and a type after the field name",
+                            found: self.found(),
+                        }));
+                    }
+
+                    let type_annotation = self.parse_type()?;
+                    let span = self.span_from(field_start);
+
+                    self.expect_newline()?;
+
+                    fields.push(FieldDeclaration {
+                        name: field,
+                        type_annotation,
+                        span,
+                    });
+                }
+            }
+        }
+
+        Ok(Statement::StructDefinition(StructDefinition {
+            name,
+            fields,
             span: self.span_from(start),
         }))
     }

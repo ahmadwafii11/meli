@@ -175,6 +175,15 @@ Semua argumennya `String`; tipe lain adalah `ArgumentTypeMismatch`. Jumlah argum
 - Kelengkapan: semua kemungkinan harus tercakup atau ditutup dengan `case _:` (`NonExhaustiveMatch`, pesannya menyebut `case` yang kurang). `case` yang diulang, `case` setelah `case _:`, dan `case _:` yang tidak punya sisa untuk dicakup adalah `UnreachableCase`. Bila tipe nilai tidak diketahui (`Type::Error`), kelengkapan tidak diperiksa.
 - `return`, `break`, dan `continue` mengikuti aturan biasa di dalam `case`.
 
+### 7.1.1f. Struct dan tuple (Tahap 23)
+
+- Resolver: nama struct dideklarasikan (`SymbolKind::Struct`) bersama fungsi di awal scope, jadi struct boleh dipakai sebelum definisinya. Definisi di luar tingkat atas adalah `StructNotAtTopLevel`; nama kembar adalah `AlreadyDeclared`. `Point(x: 1)` pada nama yang bukan struct adalah `NotAStruct`, `Point(1, 2)` adalah `StructNeedsFieldNames`, dan nama struct sebagai nilai adalah `StructUsedAsValue`. Langkah indeks pada target `set` atau tempat mutasi tetap diperiksa; aturan "variabel tangkapan baca-saja" (7.1.1c-6) berlaku untuk akar jalur.
+- Checker: tipe baru `Type::Tuple(Vec<Type>)` dan `Type::Struct(Rc<StructType>)`. Struct sama hanya bila namanya sama; tuple sama bila panjang dan tiap elemen cocok. Tipe field diselesaikan sekali di awal untuk semua struct (urutan bebas); struct yang memuat dirinya, langsung atau lewat struct atau `List` lain, adalah `RecursiveStruct`; field kembar adalah `DuplicateFieldDeclaration`.
+- `Point(...)`: tiap nilai diperiksa terhadap tipe field (jadi `[]`, `none()` bisa) lalu `TypeMismatch`; `UnknownField`, `DuplicateFieldValue`, dan `MissingFields` (menyebut field yang kurang). Literal tuple diperiksa elemen demi elemen terhadap tuple yang diharapkan.
+- `x.nama` pada struct memberi tipe field (`UnknownField`), pada tuple memberi tipe posisi (`TupleIndexOutOfRange`, juga untuk nama bukan angka), dan pada tipe lain `NoFields`. `set` mengikuti jalur campuran indeks dan field dengan aturan yang sama.
+- `==`/`!=` boleh bila semua isi dapat dibandingkan (struct berisi nilai fungsi tidak); tidak ada urutan, jadi `sort`, `min`, `max` pada elemen tuple atau struct adalah `NotSortableElements`.
+- `zip(a, b) -> List[(A, B)]`, `enumerate(x) -> List[(i32, T)]`, `take(x, n)` dan `drop(x, n) -> List[T]` (`n` harus `i32`, `ArgumentTypeMismatch` posisi 2). `a`, `b`, `x` adalah `List` atau `Array`.
+
 ### 7.1.2. Tensor
 
 - `Tensor[f32, d1, ..., dn]`: `n >= 1`, elemen `f32` saja. Argumen pertama selain `f32`, tanpa dimensi, atau dimensi yang bukan integer adalah `InvalidTypeArguments`; dimensi 0 atau lebih dari `i32::MAX` adalah `InvalidTensorDimension`. Kecocokan tipe membandingkan seluruh shape; `Tensor` dan `Array` tidak pernah cocok satu sama lain.

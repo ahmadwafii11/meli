@@ -1,12 +1,36 @@
 use super::{ParseError, ParseErrorKind, Parser};
-use crate::ast::{FunctionType, GenericType, NamedType, TypeArgument, TypeExpression};
 
+use crate::ast::{FunctionType, GenericType, NamedType, TupleType, TypeArgument, TypeExpression};
 use crate::lexer::TokenKind;
 use crate::span::Position;
 
 impl Parser {
     // type = identifier [ "[" type_argument { "," type_argument } "]" ]
     pub(super) fn parse_type(&mut self) -> Result<TypeExpression, ParseError> {
+        // `(i32, String)`
+        if self.check(TokenKind::LeftParen) {
+            let start = self.start_position();
+
+            self.advance();
+
+            let mut elements = vec![self.parse_type()?];
+
+            while self.eat(TokenKind::Comma) {
+                elements.push(self.parse_type()?);
+            }
+
+            self.expect_closing(TokenKind::RightParen, ")")?;
+
+            if elements.len() < 2 {
+                return Err(self.error_here(ParseErrorKind::TupleNeedsTwoElements));
+            }
+
+            return Ok(TypeExpression::Tuple(TupleType {
+                elements,
+                span: self.span_from(start),
+            }));
+        }
+
         if !self.check(TokenKind::Identifier) {
             return Err(self.error_here(ParseErrorKind::InvalidTypeAnnotation {
                 found: self.found(),

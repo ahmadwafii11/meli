@@ -1,7 +1,10 @@
+use std::collections::HashMap;
+use std::rc::Rc;
+
 use super::error::{SemanticError, SemanticErrorKind};
 use super::resolver::analyze;
 use super::scope::ScopeStack;
-use super::types::Type;
+use super::types::{StructType, Type};
 
 use crate::ast::*;
 use crate::span::Span;
@@ -20,7 +23,26 @@ pub fn check_types(program: &Program) -> Result<(), Vec<SemanticError>> {
         scopes: ScopeStack::new(),
         errors: Vec::new(),
         return_type: None,
+        structs: HashMap::new(),
+        struct_definitions: HashMap::new(),
+        resolving: Vec::new(),
     };
+
+    // Structs are known everywhere in the program, whatever their order.
+    for statement in &program.statements {
+        if let Statement::StructDefinition(definition) = statement {
+            checker
+                .struct_definitions
+                .entry(definition.name.name.clone())
+                .or_insert_with(|| definition.clone());
+        }
+    }
+
+    for statement in &program.statements {
+        if let Statement::StructDefinition(definition) = statement {
+            checker.resolve_struct(&definition.name.name);
+        }
+    }
 
     // Built-in functions sit in a scope of their own, outside the program's.
     checker.scopes.push(false);
@@ -124,9 +146,13 @@ enum ValueFunction {
     All,
     FlatMap,
     ZipWith,
+    Zip,
+    Enumerate,
+    Take,
+    Drop,
 }
 
-const VALUE_FUNCTIONS: [(&str, ValueFunction); 51] = [
+const VALUE_FUNCTIONS: [(&str, ValueFunction); 55] = [
     ("some", ValueFunction::Present),
     ("none", ValueFunction::Absent),
     ("ok", ValueFunction::Success),
@@ -178,6 +204,10 @@ const VALUE_FUNCTIONS: [(&str, ValueFunction); 51] = [
     ("all", ValueFunction::All),
     ("flat_map", ValueFunction::FlatMap),
     ("zip_with", ValueFunction::ZipWith),
+    ("zip", ValueFunction::Zip),
+    ("enumerate", ValueFunction::Enumerate),
+    ("take", ValueFunction::Take),
+    ("drop", ValueFunction::Drop),
 ];
 
 impl ValueFunction {
@@ -228,8 +258,7 @@ enum Builtin {
     WriteLines,
 }
 
-// The most elements a tensor made by `zeros` or `ones` may have.
-pub const MAX_CREATED_TENSOR_ELEMENTS: usize = 1 << 20;
+pub const MAX_CREATED_TENSOR_ELEMENTS: usize = 1 << 20; // The most elements a tensor made by `zeros` or `ones` may have.
 
 #[derive(Clone)]
 enum Entry {
@@ -242,11 +271,179 @@ enum Entry {
 struct Checker {
     scopes: ScopeStack<Entry>,
     errors: Vec<SemanticError>,
-    // The declared return type of the function being checked.
-    return_type: Option<Type>,
+    return_type: Option<Type>, // The declared return type of the function being checked.
+    structs: HashMap<String, Rc<StructType>>, // The structs of the program, once their field types are resolved.
+    struct_definitions: HashMap<String, StructDefinition>,
+    resolving: Vec<String>, // The structs being resolved right now; meeting one again means it contains itself.
 }
 
 impl Checker {
+    // The type of a struct by name, resolving its fields the first time.
+    fn resolve_struct(&mut self, name: &str) -> Option<Type> {
+        if let Some(info) = self.structs.get(name) {
+            return Some(Type::Struct(Rc::clone(info)));
+        }
+
+        let definition = self.struct_definitions.get(name)?.clone();
+
+        if self.resolving.iter().any(|open| open == name) {
+            self.error(
+                SemanticErrorKind::RecursiveStruct {
+                    name: name.to_string(),
+                },
+                definition.name.span,
+            );
+
+            return Some(Type::Error);
+        }
+
+        self.resolving.push(name.to_string());
+
+        let mut fields: Vec<(String, Type)> = Vec::new();
+
+        for field in &definition.fields {
+            if fields.iter().any(|(known, _)| *known == field.name.name) {
+                self.error(
+                    SemanticErrorKind::DuplicateFieldDeclaration {
+                        struct_name: name.to_string(),
+                        field: field.name.name.clone(),
+                    },
+                    field.name.span,
+                );
+
+                continue;
+            }
+
+            let ty = self.resolve_type(&field.type_annotation);
+
+            fields.push((field.name.name.clone(), ty));
+        }
+
+        self.resolving.pop();
+
+        let info = Rc::new(StructType {
+            name: name.to_string(),
+            fields,
+        });
+
+        self.structs.insert(name.to_string(), Rc::clone(&info));
+
+        Some(Type::Struct(info))
+    }
+
+    // `value.field`: the type of a field of a struct, or of a position of a tuple.
+    fn field_type(&mut self, container: Type, field: &Identifier) -> Type {
+        match container {
+            Type::Struct(info) => match info.fields.iter().find(|(name, _)| *name == field.name) {
+                Some((_, ty)) => ty.clone(),
+                None => {
+                    self.error(
+                        SemanticErrorKind::UnknownField {
+                            type_name: info.name.clone(),
+                            field: field.name.clone(),
+                        },
+                        field.span,
+                    );
+
+                    Type::Error
+                }
+            },
+            Type::Tuple(elements) => match field.name.parse::<usize>() {
+                Ok(position) if position < elements.len() => elements[position].clone(),
+                _ => {
+                    self.error(
+                        SemanticErrorKind::TupleIndexOutOfRange {
+                            field: field.name.clone(),
+                            length: elements.len(),
+                        },
+                        field.span,
+                    );
+
+                    Type::Error
+                }
+            },
+            Type::Error => Type::Error,
+            other => {
+                self.error(SemanticErrorKind::NoFields { found: other }, field.span);
+
+                Type::Error
+            }
+        }
+    }
+
+    // `Point(x: 1.0, y: 2.0)`
+    fn check_struct_literal(&mut self, node: &StructLiteral) -> Type {
+        let Some(Type::Struct(info)) = self.resolve_struct(&node.name.name) else {
+            // Not a struct: name resolution has said so. Still look inside the values.
+            for field in &node.fields {
+                self.value_type(&field.value);
+            }
+
+            return Type::Error;
+        };
+
+        let mut given: Vec<&str> = Vec::new();
+
+        for field in &node.fields {
+            let expected = info
+                .fields
+                .iter()
+                .find(|(name, _)| *name == field.name.name)
+                .map(|(_, ty)| ty.clone());
+
+            if given.contains(&field.name.name.as_str()) {
+                self.error(
+                    SemanticErrorKind::DuplicateFieldValue {
+                        field: field.name.name.clone(),
+                    },
+                    field.name.span,
+                );
+                self.value_type(&field.value);
+
+                continue;
+            }
+
+            given.push(&field.name.name);
+
+            match expected {
+                Some(expected) => {
+                    let found = self.check_against(&field.value, &expected);
+
+                    self.expect(&expected, &found, field.value.span());
+                }
+                None => {
+                    self.error(
+                        SemanticErrorKind::UnknownField {
+                            type_name: info.name.clone(),
+                            field: field.name.name.clone(),
+                        },
+                        field.name.span,
+                    );
+                    self.value_type(&field.value);
+                }
+            }
+        }
+
+        let missing: Vec<String> = info
+            .fields
+            .iter()
+            .filter(|(name, _)| !given.contains(&name.as_str()))
+            .map(|(name, _)| name.clone())
+            .collect();
+
+        if !missing.is_empty() {
+            self.error(
+                SemanticErrorKind::MissingFields {
+                    struct_name: info.name.clone(),
+                    fields: missing,
+                },
+                node.span,
+            );
+        }
+
+        Type::Struct(info)
+    }
+
     fn error(&mut self, kind: SemanticErrorKind, span: Span) {
         self.errors.push(SemanticError::new(kind, span));
     }
@@ -283,16 +480,26 @@ impl Checker {
                 "bool" => Type::Bool,
                 "String" => Type::String,
                 "char" => Type::Char,
-                other => {
-                    self.error(
-                        SemanticErrorKind::UnknownType {
-                            name: other.to_string(),
-                        },
-                        named.span,
-                    );
-                    Type::Error
-                }
+                other => match self.resolve_struct(other) {
+                    Some(ty) => ty,
+                    None => {
+                        self.error(
+                            SemanticErrorKind::UnknownType {
+                                name: other.to_string(),
+                            },
+                            named.span,
+                        );
+                        Type::Error
+                    }
+                },
             },
+            TypeExpression::Tuple(tuple) => Type::Tuple(
+                tuple
+                    .elements
+                    .iter()
+                    .map(|element| self.resolve_type(element))
+                    .collect(),
+            ),
             TypeExpression::Function(function) => {
                 let parameters = function
                     .parameters
@@ -610,6 +817,7 @@ impl Checker {
             }
             Statement::Assignment(node) => self.check_assignment(node),
             Statement::FunctionDefinition(node) => self.check_function(node),
+            Statement::StructDefinition(_) => {} // Resolved up front, before any statement is checked.
             Statement::Conditional(node) => {
                 for branch in &node.branches {
                     self.check_condition(&branch.condition);
@@ -682,8 +890,11 @@ impl Checker {
             return;
         };
 
-        for index in &node.indices {
-            slot = self.index_step(slot, index, node.target.span);
+        for step in &node.path {
+            slot = match step {
+                Accessor::Index(index) => self.index_step(slot, index, node.target.span),
+                Accessor::Field(field) => self.field_type(slot, field),
+            };
         }
 
         let value = self.check_against(&node.value, &slot);
@@ -782,6 +993,26 @@ impl Checker {
 
             if expected.is_error() {
                 return self.check_lambda(node, None);
+            }
+        }
+
+        // A tuple literal: each element takes its type from the tuple expected here.
+        if let (Type::Tuple(types), Expression::Tuple(node)) = (expected, expression) {
+            if types.len() == node.elements.len() {
+                let found: Vec<Type> = node
+                    .elements
+                    .iter()
+                    .zip(types)
+                    .map(|(element, wanted)| {
+                        let found = self.check_against(element, wanted);
+
+                        self.expect(wanted, &found, element.span());
+
+                        wanted.clone()
+                    })
+                    .collect();
+
+                return Type::Tuple(found);
             }
         }
 
@@ -897,6 +1128,18 @@ impl Checker {
             }
             Expression::Array(node) => self.check_array(node),
             Expression::Lambda(node) => self.check_lambda(node, None),
+            Expression::Tuple(node) => Type::Tuple(
+                node.elements
+                    .iter()
+                    .map(|element| self.value_type(element))
+                    .collect(),
+            ),
+            Expression::Field(node) => {
+                let target = self.value_type(&node.target);
+
+                self.field_type(target, &node.field)
+            }
+            Expression::Struct(node) => self.check_struct_literal(node),
             Expression::Interpolated(node) => {
                 for part in &node.parts {
                     if let StringPart::Expression(expression) = part {
@@ -1530,6 +1773,7 @@ impl Checker {
                 self.check_higher_order(function, call)
             }
             ZipWith => self.check_zip_with(call),
+            Zip | Enumerate | Take | Drop => self.check_pairing(function, call),
             Sort | Reverse | Sorted | Reversed | Extend => {
                 self.check_sequence_operation(function, call)
             }
@@ -1555,7 +1799,8 @@ impl Checker {
         }
     }
 
-    // `function(a: i32, b) -> expression`. `expected` gives the types the context asks for; an expected result of `Error` means that any result will do.
+    // `function(a: i32, b) -> expression`. 
+    // `expected` gives the types the context asks for; an expected result of `Error` means that any result will do.
     fn check_lambda(
         &mut self,
         node: &LambdaExpression,
@@ -1920,6 +2165,49 @@ impl Checker {
                 }
 
                 start
+            }
+        }
+    }
+
+    // The element type of a List or an Array argument; anything else is reported.
+    fn sequence_element(&mut self, argument: &Expression) -> Type {
+        match self.value_type(argument) {
+            Type::List(element) | Type::Array(element, _) => *element,
+            other => {
+                if !other.is_error() {
+                    self.error(
+                        SemanticErrorKind::ExpectedKind {
+                            needs: "a List or an Array",
+                            found: other,
+                        },
+                        argument.span(),
+                    );
+                }
+
+                Type::Error
+            }
+        }
+    }
+
+    // `zip(a, b)`, `enumerate(x)`, `take(x, n)` and `drop(x, n)`.
+    fn check_pairing(&mut self, function: ValueFunction, call: &FunctionCall) -> Type {
+        use ValueFunction::*;
+
+        let first = self.sequence_element(&call.arguments[0]);
+
+        match function {
+            Zip => {
+                let second = self.sequence_element(&call.arguments[1]);
+
+                Type::List(Box::new(Type::Tuple(vec![first, second])))
+            }
+            Enumerate => Type::List(Box::new(Type::Tuple(vec![Type::I32, first]))),
+            _ => {
+                let name = if function == Take { "take" } else { "drop" };
+
+                self.check_integer_argument(name, call, 2);
+
+                Type::List(Box::new(first))
             }
         }
     }

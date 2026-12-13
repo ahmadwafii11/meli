@@ -76,6 +76,7 @@ Keywords merupakan kata-kata yang memiliki makna khusus dalam grammar MeliLang.
 | `set` | `Set` | Mengubah nilai variabel |
 | `define` | `Define` | Mendefinisikan konstanta atau fungsi |
 | `function` | `Function` | Mendefinisikan fungsi |
+| `struct` | `Struct` | Mendefinisikan tipe struct (`define struct`) |
 | `returns` | `Returns` | Menentukan tipe kembalian fungsi |
 | `when` | `When` | Memulai conditional |
 | `otherwise` | `Otherwise` | Alternatif conditional |
@@ -653,6 +654,7 @@ var
 set
 define
 function
+struct
 returns
 when
 otherwise
@@ -688,6 +690,8 @@ false
 ```
 
 Reserved keywords bersifat case-sensitive.
+
+**Angka setelah titik medan (Tahap 23).** Pada `pair.0.1`, angka yang langsung mengikuti satu `.` (bukan `..`) dipindai sebagai `IntegerLiteral` saja, tanpa bagian desimal atau eksponen, sehingga `0.1` tidak dibaca sebagai `FloatLiteral`. Di luar posisi itu aturan angka tidak berubah (`1.5`, `0..5`).
 
 Kata-kata dalam daftar tersebut tidak dapat digunakan sebagai identifier biasa pada v0.1.0.
 
@@ -725,6 +729,7 @@ pub enum TokenKind {
     Set,
     Define,
     Function,
+    Struct,
     Returns,
     When,
     Otherwise,

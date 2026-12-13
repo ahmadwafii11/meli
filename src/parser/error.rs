@@ -65,6 +65,7 @@ pub fn describe_token_kind(kind: TokenKind) -> &'static str {
         Set => "`set`",
         Define => "`define`",
         Function => "`function`",
+        Struct => "`struct`",
         Returns => "`returns`",
         When => "`when`",
         Otherwise => "`otherwise`",

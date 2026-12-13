@@ -9,6 +9,7 @@ pub enum SymbolKind {
     Function { arity: usize },
     VariadicFunction, // A built-in that takes one or more arguments (`zeros(2, 3)`); its checker counts them.
     Module, // Introduced by `use`.
+    Struct,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

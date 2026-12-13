@@ -101,7 +101,7 @@ fn test_assignment_indices_are_kept_in_the_tree() {
     };
 
     assert_eq!(a.target.name, "m");
-    assert_eq!(a.indices.len(), 2);
+    assert_eq!(a.path.len(), 2);
 }
 
 #[test]

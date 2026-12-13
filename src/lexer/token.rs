@@ -8,6 +8,7 @@ pub enum TokenKind {
     Set,
     Define,
     Function,
+    Struct,
     Returns,
     When,
     Otherwise,

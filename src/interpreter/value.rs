@@ -13,6 +13,8 @@ pub enum Value {
     Option(Option<Box<Value>>), // `Option[T]`: `some(x)` or `none()`.
     Result(Result<Box<Value>, String>), // `Result[T]`: `ok(x)`, or `fail(message)`.
     Function(String), // A named function used as a value. Functions are all defined at the top level, so the name is enough to find the definition again.
+    Tuple(Rc<Vec<Value>>), // `(1, "a")`: copied on change like an array.
+    Struct(Rc<StructValue>), // `Point(x: 1.0, y: 2.0)`, with the fields in the order of the definition.
     Closure(Rc<Closure>), // A lambda together with the values of the variables it uses from around it.
     Unit, // The result of a function that returns nothing.
 }
@@ -69,9 +71,29 @@ impl fmt::Display for Value {
                 None => write!(f, "<lambda>"),
             },
             Value::Function(name) => write!(f, "<function {name}>"),
+             Value::Tuple(items) => {
+                let parts: Vec<String> = items.iter().map(format_element).collect();
+
+                write!(f, "({})", parts.join(", "))
+            }
+            Value::Struct(value) => {
+                let parts: Vec<String> = value
+                    .fields
+                    .iter()
+                    .map(|(name, field)| format!("{name}: {}", format_element(field)))
+                    .collect();
+
+                write!(f, "{}({})", value.name, parts.join(", "))
+            }
             Value::Unit => Ok(()),
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct StructValue {
+    pub name: String,
+    pub fields: Vec<(String, Value)>,
 }
 
 // `function(n) -> n + limit`: the lambda and a copy of each outer variable it mentions, taken when the lambda was evaluated. 

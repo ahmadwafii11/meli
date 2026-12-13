@@ -1169,6 +1169,14 @@ Bagian ini mencatat bentuk AST yang benar-benar diimplementasikan di `src/ast/`.
 
 `Expression::Lambda(Box<LambdaExpression>)` dengan `LambdaExpression { name: Option<Identifier>, parameters: Vec<LambdaParameter>, return_type: Option<TypeExpression>, body: LambdaBody, span }`, `LambdaBody::{Expression(Box<Expression>), Block(Block)}` (bentuk blok dengan `returns` opsional; `return_type` selalu `None` untuk bentuk `->`), dan `LambdaParameter { name: Identifier, type_annotation: Option<TypeExpression>, span }`. Tipe parameter boleh kosong; checker mengisinya dari tipe fungsi yang diharapkan konteks.
 
+### 15.1.3. Struct, tuple, dan akses field (Tahap 23)
+
+- `Expression::Tuple(TupleExpression { elements, span })` (dua elemen atau lebih), `Expression::Field(FieldExpression { target, field: Identifier, span })` (untuk tuple `field.name` berisi angka posisi), dan `Expression::Struct(StructLiteral { name: Identifier, fields: Vec<FieldInit { name, value, span }>, span })`. Pemanggilan dengan argumen bernama pada callee `Identifier` selalu menjadi `StructLiteral`, bukan `FunctionCall`; bahwa nama itu memang struct diperiksa oleh name resolution.
+- `Statement::StructDefinition(StructDefinition { name, fields: Vec<FieldDeclaration { name, type_annotation, span }>, span })`.
+- `Assignment.indices` diganti `Assignment.path: Vec<Accessor>` dengan `Accessor::{Index(Expression), Field(Identifier)}`.
+- `TypeExpression::Tuple(TupleType { elements, span })`.
+- `Expression::as_place()` mengembalikan akar dan `Vec<PlaceStep>` (`PlaceStep::{Index(&Expression), Field(&Identifier)}`), sehingga `append(p.items, 1)` dan `sort(bags[0].items)` memakai jalur yang sama dengan `set`.
+
 ### 15.2. Metode bantu
 
 - `Expression::span()`, `Statement::span()`, dan `TypeExpression::span()` mengembalikan span node tanpa perlu mencocokkan varian.

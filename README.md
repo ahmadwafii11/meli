@@ -1119,6 +1119,114 @@ JavaScript dan Go mengubahnya begitu saja, Rust meminjamnya sebagai `FnMut`). At
 hasil lambda hanya bergantung pada argumennya dan nilai yang disalinnya, bukan pada urutan
 pemanggilan.
 
+### Struct, tuple, `zip`, `enumerate`, `take`, `drop`
+
+Struct mengelompokkan nilai bernama. Ia didefinisikan di tingkat atas program (tidak di dalam
+fungsi atau blok), boleh dipakai sebelum definisinya, dan dibuat dengan **nama field** (urutan
+bebas, semua field wajib ada): `Point(x: 1.0, y: 2.0)`. Field dibaca dengan `p.x` dan diubah dengan
+`set p.x to ...`; `set` boleh menembus campuran field dan indeks, mis. `set garis.akhir.x to 1.0`
+atau `set titik[2].y to 0.0`. Fungsi list pengubah juga menerima field sebagai target:
+`append(tas.isi, 1)`. Struct tidak boleh memuat dirinya sendiri (langsung maupun lewat `List`).
+
+Tuple mengelompokkan dua nilai atau lebih menurut posisi: tipe `(i32, String)`, literal
+`(1, "a")`, akses `t.0` dan `t.1` (bersarang `t.0.1`). Berguna untuk fungsi yang mengembalikan
+beberapa nilai. Tuple dan struct berperilaku sebagai nilai: assign dan argumen fungsi menyalin
+(penyalinan ditunda sampai ada yang berubah), dan lambda menangkap salinannya. Keduanya dapat
+dibandingkan dengan `is equal to` bila semua isinya dapat dibandingkan, tidak punya urutan, dan
+dicetak `Point(x: 1.0, y: 2.0)` serta `(1, "a")`. Belum ada pencocokan pola (`match`) atau
+penguraian (`let (a, b) be ...`) untuk keduanya; pakai `.0` dan `.1`.
+
+`zip(a, b)` menghasilkan `List[(A, B)]` dan galat saat jalan bila panjang berbeda;
+`enumerate(x)` menghasilkan `List[(i32, T)]` dari 0; `take(x, n)` dan `drop(x, n)` mengambil atau
+membuang `n` elemen pertama (`n` lebih besar dari panjang tidak apa-apa, negatif adalah galat).
+Semuanya menghasilkan `List` baru dan menerima `List` atau `Array`.
+
+**MeliLang**
+```text
+define struct Point:
+    x: f32
+    y: f32
+
+var p be Point(x: 1.0, y: 2.0)
+let copy be p
+
+set p.x to 5.0
+
+show p                                   # Point(x: 5.0, y: 2.0)
+show copy                                # Point(x: 1.0, y: 2.0)
+
+let pair: (i32, String) be (1, "a")
+
+show pair.1                              # a
+
+let names: List[String] be ["Ann", "Bo"]
+let ages: List[i32] be [30, 40]
+
+show zip(names, ages)                    # [("Ann", 30), ("Bo", 40)]
+show enumerate(names)                    # [(0, "Ann"), (1, "Bo")]
+show take(ages, 1)                       # [30]
+show drop(ages, 1)                       # [40]
+```
+
+**Python**
+```python
+from dataclasses import dataclass
+
+@dataclass
+class Point:
+    x: float
+    y: float
+
+p = Point(x=1.0, y=2.0)
+copy = p                      # alias: p dan copy menunjuk objek yang sama!
+pair = (1, "a")
+list(zip(names, ages))
+list(enumerate(names))
+ages[:1]
+ages[1:]
+```
+
+**JavaScript**
+```javascript
+let p = { x: 1.0, y: 2.0 };
+const copy = p;               // alias juga
+const pair = [1, "a"];
+names.map((n, i) => [n, ages[i]]);
+names.map((n, i) => [i, n]);
+ages.slice(0, 1);
+ages.slice(1);
+```
+
+**Rust**
+```rust
+#[derive(Clone, PartialEq, Debug)]
+struct Point { x: f32, y: f32 }
+
+let mut p = Point { x: 1.0, y: 2.0 };
+let copy = p.clone();
+let pair: (i32, &str) = (1, "a");
+names.iter().zip(ages.iter());
+names.iter().enumerate();
+ages.iter().take(1);
+ages.iter().skip(1);
+```
+
+**Go**
+```go
+type Point struct{ X, Y float32 }
+
+p := Point{X: 1.0, Y: 2.0}
+copy := p                     // struct disalin, seperti di MeliLang
+// Go tidak punya tuple; dua nilai dikembalikan sebagai (int, string).
+// Tidak ada zip/enumerate bawaan; dipakai `for i, n := range names`.
+ages[:1]
+ages[1:]
+```
+
+Struct MeliLang paling dekat dengan struct Go atau Rust (nilai yang disalin), bukan dengan objek
+Python atau JavaScript yang berbagi referensi. Dibanding Rust, tidak ada `impl` (method),
+generik, atau `derive`: perbandingan sudah ikut otomatis.
+
 ### Pencocokan pola: `match`
 
 `match` memeriksa `Option` atau `Result` dan menjalankan satu `case` yang cocok, tanpa
@@ -1314,9 +1422,10 @@ eksternal, dan bentuknya baru dicek saat berjalan.
 - Literal string atau kurung kurawal di dalam `{...}` pada interpolasi (taruh dulu di variabel), dan perbandingan urutan string (`is less than`).
 - Operasi folder dan hapus file.
 - Pola bersarang atau pola literal di `match` (mis. `some(some(x))`, `case 0:`), `match` sebagai ekspresi, operator perambatan galat (`?`), tipe galat buatan sendiri (`Result[T, E]`), `map`, dan `and_then`.
-- Lambda berblok sebagai argumen langsung (simpan dulu di variabel), `if` sebagai ekspresi, `zip` yang menghasilkan pasangan (menunggu tuple atau struct), serta `enumerate`, `take`, dan `drop`.
+- Lambda berblok sebagai argumen langsung (simpan dulu di variabel) dan `if` sebagai ekspresi.
+- Method (`p.panjang()`), struct generik, struct rekursif, nilai bawaan field, `match` atau penguraian untuk tuple dan struct.
 - Konversi tipe eksplisit antara `i32` dan `f32`.
-- Struct dan modul bawaan. Baris `use ml` hanya mencatat nama modul.
+- Modul bawaan. Baris `use ml` hanya mencatat nama modul.
 
 ## Cara kerja
 
@@ -1371,7 +1480,8 @@ CI (GitHub Actions) menjalankan ketiganya, lalu menjalankan semua program di `ex
 | 20 | Fungsi sebagai nilai (`Function[A -> R]`), `sort_by`/`sort_with`, `sum`/`min`/`max`/`count`/`unique` untuk list | selesai |
 | 21 | Lambda (`function(n) -> ...`), closure (menangkap nilai), `map`, `filter`, `reduce`, `min_by`, `max_by`, fungsi tanpa hasil sebagai nilai | selesai |
 | 22 | Lambda berblok (`function(n) returns T:`), lambda bernama dan rekursif, variabel tangkapan baca-saja, `for_each`, `any`, `all`, `flat_map`, `zip_with` | selesai |
-| 23 | `struct` (`define struct`, `Point(x: 1.0)`, `p.x`, `set p.x to`), tuple ((`i32, String`), `t.0`), `zip`, `enumerate`, `take`, `drop` | tahap selanjutnya |
+| 23 | `struct` (`define struct`, `Point(x: 1.0)`, `p.x`, `set p.x to`), tuple (`(i32, String)`, `t.0`), `zip`, `enumerate`, `take`, `drop` | selesai |
+| 24 | Pola bersarang di `match`, penguraian tuple dan struct (`let (a, b) be` `...`, `repeat for each (i, x) in ...`) | tahap selanjutnya |
 
 ## Lisensi
 

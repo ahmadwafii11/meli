@@ -101,6 +101,10 @@ pub enum ValueFunction {
     All,
     FlatMap,
     ZipWith,
+    Zip,
+    Enumerate,
+    Take,
+    Drop,
 }
 
 // A run-time scope. 

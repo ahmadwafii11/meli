@@ -14,6 +14,21 @@ pub fn expr(e: &Expression) -> String {
             Literal::Char(v) => format!("{v:?}"),
         },
         Expression::Identifier(i) => i.name.clone(),
+        Expression::Tuple(t) => {
+            let elements: Vec<String> = t.elements.iter().map(expr).collect();
+
+            format!("(tuple {})", elements.join(" "))
+        }
+        Expression::Field(f) => format!("(. {} {})", expr(&f.target), f.field.name),
+        Expression::Struct(st) => {
+            let fields: Vec<String> = st
+                .fields
+                .iter()
+                .map(|f| format!("{}:{}", f.name.name, expr(&f.value)))
+                .collect();
+
+            format!("(new {} {})", st.name.name, fields.join(" "))
+        }
         Expression::Unary(u) => {
             let op = match u.operator {
                 UnaryOperator::Negate => "neg",
@@ -103,6 +118,11 @@ pub fn expr(e: &Expression) -> String {
 pub fn ty(t: &TypeExpression) -> String {
     match t {
         TypeExpression::Named(n) => n.name.clone(),
+        TypeExpression::Tuple(t) => {
+            let elements: Vec<String> = t.elements.iter().map(ty).collect();
+
+            format!("({})", elements.join(", "))
+        }
         TypeExpression::Function(f) => {
             let parameters: Vec<String> = f.parameters.iter().map(ty).collect();
 
@@ -143,8 +163,24 @@ pub fn stmt(s: &Statement) -> String {
         }
         Statement::ConstantDeclaration(c) => format!("(define {} {})", c.name.name, expr(&c.value)),
         Statement::Assignment(a) => {
-            let indices: String = a.indices.iter().map(|i| format!("[{}]", expr(i))).collect();
-            format!("(set {}{} {})", a.target.name, indices, expr(&a.value))
+            let path: String = a
+                .path
+                .iter()
+                .map(|step| match step {
+                    Accessor::Index(i) => format!("[{}]", expr(i)),
+                    Accessor::Field(f) => format!(".{}", f.name),
+                })
+                .collect();
+            format!("(set {}{} {})", a.target.name, path, expr(&a.value))
+        }
+        Statement::StructDefinition(d) => {
+            let fields: Vec<String> = d
+                .fields
+                .iter()
+                .map(|f| format!("{}:{}", f.name.name, ty(&f.type_annotation)))
+                .collect();
+
+            format!("(struct {} {})", d.name.name, fields.join(" "))
         }
         Statement::FunctionDefinition(f) => {
             let params: Vec<String> = f

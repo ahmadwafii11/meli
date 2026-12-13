@@ -165,6 +165,14 @@ Operan dan argumen fungsi dievaluasi dari kiri ke kanan. Nilai sebuah deklarasi 
 - Lambda bernama: `Closure` membawa `name`; saat dipanggil, nama itu diikat ke closure itu sendiri di scope perantara. Closure tidak menyimpan dirinya (tidak ada siklus `Rc`). Rekursi dibatasi kedalaman panggilan 1000 (`StackOverflow`). `show` mencetak `<lambda nama>` atau `<lambda>`.
 - `for_each` memanggil fungsi untuk tiap elemen dari kiri ke kanan; `any` berhenti pada `true` pertama dan `all` pada `false` pertama (list kosong: `false` dan `true`); `flat_map` menyambung hasil dan dibatasi 10.000.000 elemen (`ListTooLong`); `zip_with` memanggil fungsi pada pasangan sejajar dan memberi `LengthMismatch` bila panjang berbeda, sebelum memanggil fungsi sekali pun. Error runtime dari fungsi menghentikan program.
 
+### 5.8c-7. Struct, tuple, dan fungsi list baru (Tahap 23)
+
+- `Value::Tuple(Rc<Vec<Value>>)` dan `Value::Struct(Rc<StructValue { name, fields: Vec<(String, Value)> }>)`. Keduanya bersemantik nilai: menyalin hanya menambah hitungan `Rc`, dan penyalinan sebenarnya terjadi saat salah satu berubah (`Rc::make_mut`).
+- Interpreter menyimpan urutan field tiap struct dari definisinya (`structs`). Literal `Point(...)` menghitung nilai dalam urutan penulisan, lalu menyimpannya dalam urutan definisi, sehingga `Point(y: 2.0, x: 1.0)` sama dengan `Point(x: 1.0, y: 2.0)`.
+- Jalur `set` dan tempat mutasi (`append(p.items, v)`) memakai `Step::{Index, Field}` dan `step_into`, yang menyalin struct, tuple, atau array bersama sebelum mengubah. Indeks di luar batas tetap `IndexOutOfBounds`; langkah yang tidak cocok dengan nilainya adalah galat internal (checker sudah menjamin ini tidak terjadi).
+- `show` mencetak `Point(x: 1.0, y: 2.0)` dan `(1, "a")`; isi diberi format elemen (string dan char dikutip). Perbandingan `==` memakai kesamaan nilai; `collect_names` untuk closure mencakup tuple, field, literal struct, dan jalur `set`.
+- `zip` galat `LengthMismatch` (kini membawa nama fungsi) bila panjang berbeda; `enumerate` menomori dari 0; `take`/`drop` memotong di panjang list (jumlah lebih besar tidak galat) dan jumlah negatif adalah `NegativeCount`. Semua mengembalikan `List` baru.
+
 ### 5.8d. Option dan Result
 
 - Dua varian `Value`: `Option(Option<Box<Value>>)` dan `Result(Result<Box<Value>, String>)`. Semantik nilai; `==`/`!=` membandingkan isi.

@@ -1,10 +1,11 @@
 use std::cmp::Ordering;
+use std::collections::HashMap;
 use std::io::{BufRead, Read, Write};
 use std::rc::{Rc, Weak};
 
 use super::error::{RuntimeError, RuntimeErrorKind};
 use super::scope::{Binding, BuiltinFunction, Scope, ValueFunction};
-use super::value::{Closure, Value};
+use super::value::{Closure, StructValue, Value};
 use super::MAX_CALL_DEPTH;
 
 use crate::ast::*;
@@ -23,7 +24,20 @@ enum Flow {
 }
 
 pub fn run_program(program: &Program, input: &mut dyn BufRead, output: &mut dyn Write) -> Result<()> {
-    let mut interpreter = Interpreter {input, output, depth: 0};
+    let mut interpreter = Interpreter {input, output, depth: 0, structs: HashMap::new()};
+
+    for statement in &program.statements {
+        if let Statement::StructDefinition(definition) = statement {
+            interpreter.structs.insert(
+                definition.name.name.clone(),
+                definition
+                    .fields
+                    .iter()
+                    .map(|field| field.name.name.clone())
+                    .collect(),
+            );
+        }
+    }
 
     // Built-in functions live in a scope outside the program's, so a program can hide them.
     let prelude = Scope::new(None);
@@ -106,6 +120,10 @@ pub fn run_program(program: &Program, input: &mut dyn BufRead, output: &mut dyn 
         ("all", ValueFunction::All),
         ("flat_map", ValueFunction::FlatMap),
         ("zip_with", ValueFunction::ZipWith),
+        ("zip", ValueFunction::Zip),
+        ("enumerate", ValueFunction::Enumerate),
+        ("take", ValueFunction::Take),
+        ("drop", ValueFunction::Drop),
     ] {
         prelude.declare(name, Binding::Builtin(BuiltinFunction::Value(function)));
     }
@@ -121,6 +139,7 @@ struct Interpreter<'o> {
     input: &'o mut dyn BufRead,
     output: &'o mut dyn Write,
     depth: usize, // The number of function calls currently in progress.
+    structs: HashMap<String, Vec<String>>, // The fields of each struct in the order of its definition.
 }
 
 fn internal(message: &'static str, span: Span) -> RuntimeError {
@@ -178,8 +197,7 @@ impl<'o> Interpreter<'o> {
                 scope.declare(&node.name.name, Binding::Value(value));
             }
             Statement::Assignment(node) => self.exec_assignment(node, scope)?,
-            // Declared when the enclosing block started.
-            Statement::FunctionDefinition(_) => {}
+            Statement::FunctionDefinition(_) | Statement::StructDefinition(_) => {} // Declared when the enclosing block started.
             Statement::Conditional(node) => {
                 for branch in &node.branches {
                     if self.eval_bool(&branch.condition, scope)? {
@@ -306,20 +324,23 @@ impl<'o> Interpreter<'o> {
         self.exec_block(&node.body.statements, &inner)
     }
 
-    // `set x to v` and `set xs[i][j] to v`
+    // `set x to v`, `set xs[i][j] to v` and `set p.items[i].name to v`
     fn exec_assignment<'a>(&mut self, node: &'a Assignment, scope: &Rc<Scope<'a>>) -> Result<()> {
-        let mut indices = Vec::with_capacity(node.indices.len());
+        let mut steps = Vec::with_capacity(node.path.len());
 
-        for index in &node.indices {
-            match self.eval(index, scope)? {
-                Value::I32(number) => indices.push(number),
-                _ => return Err(internal("an index is not an integer", index.span())),
+        for accessor in &node.path {
+            match accessor {
+                Accessor::Index(index) => match self.eval(index, scope)? {
+                    Value::I32(number) => steps.push(Step::Index(number)),
+                    _ => return Err(internal("an index is not an integer", index.span())),
+                },
+                Accessor::Field(field) => steps.push(Step::Field(field.name.clone())),
             }
         }
 
         let value = self.eval(&node.value, scope)?;
 
-        if indices.is_empty() {
+        if steps.is_empty() {
             if scope.assign(&node.target.name, value) {
                 return Ok(());
             }
@@ -327,7 +348,7 @@ impl<'o> Interpreter<'o> {
             return Err(internal("assignment to an unknown variable", node.span));
         }
 
-        let result = scope.update(&node.target.name, |slot| set_element(slot, &indices, value));
+        let result = scope.update(&node.target.name, |slot| set_element(slot, &steps, value));
 
         match result {
             Some(Ok(())) => Ok(()),
@@ -335,33 +356,37 @@ impl<'o> Interpreter<'o> {
                 RuntimeErrorKind::IndexOutOfBounds { index, length },
                 node.target.span,
             )),
-            Some(Err(ElementError::NotAnArray)) => {
-                Err(internal("only an array can be indexed", node.span))
-            }
+            Some(Err(ElementError::WrongKind)) => Err(internal(
+                "a step does not fit the value it is applied to",
+                node.span,
+            )),
             None => Err(internal("assignment to an unknown variable", node.span)),
         }
     }
 
-    // The variable and the evaluated indices of a place such as `xs` or `rows[i][j]`.
+    // The variable and the evaluated steps of a place such as `xs`, `rows[i][j]` or `p.items`.
     fn eval_place<'a>(
         &mut self,
         target: &'a Expression,
         scope: &Rc<Scope<'a>>,
-    ) -> Result<(String, Vec<i32>)> {
-        let Some((root, index_expressions)) = target.as_place() else {
+    ) -> Result<(String, Vec<Step>)> {
+        let Some((root, place_steps)) = target.as_place() else {
             return Err(internal("a list variable was expected", target.span()));
         };
 
-        let mut indices = Vec::with_capacity(index_expressions.len());
+        let mut steps = Vec::with_capacity(place_steps.len());
 
-        for index in index_expressions {
-            match self.eval(index, scope)? {
-                Value::I32(number) => indices.push(number),
-                _ => return Err(internal("an index is not an integer", index.span())),
+        for step in place_steps {
+            match step {
+                PlaceStep::Index(index) => match self.eval(index, scope)? {
+                    Value::I32(number) => steps.push(Step::Index(number)),
+                    _ => return Err(internal("an index is not an integer", index.span())),
+                },
+                PlaceStep::Field(field) => steps.push(Step::Field(field.name.clone())),
             }
         }
 
-        Ok((root.name.clone(), indices))
+        Ok((root.name.clone(), steps))
     }
 
     fn eval_bool<'a>(&mut self, expression: &'a Expression, scope: &Rc<Scope<'a>>) -> Result<bool> {
@@ -389,6 +414,63 @@ impl<'o> Interpreter<'o> {
             Expression::Binary(node) => self.eval_binary(node, scope),
             Expression::Call(node) => self.eval_call(node, scope),
             Expression::Grouping(node) => self.eval(&node.expression, scope),
+            Expression::Tuple(node) => {
+                let mut items = Vec::with_capacity(node.elements.len());
+
+                for element in &node.elements {
+                    items.push(self.eval(element, scope)?);
+                }
+
+                Ok(Value::Tuple(Rc::new(items)))
+            }
+            Expression::Field(node) => {
+                let target = self.eval(&node.target, scope)?;
+
+                match target {
+                    Value::Struct(value) => value
+                        .fields
+                        .iter()
+                        .find(|(name, _)| *name == node.field.name)
+                        .map(|(_, field)| field.clone())
+                        .ok_or_else(|| internal("a struct has no such field", node.span)),
+                    Value::Tuple(items) => node
+                        .field
+                        .name
+                        .parse::<usize>()
+                        .ok()
+                        .and_then(|position| items.get(position).cloned())
+                        .ok_or_else(|| internal("a tuple has no such position", node.span)),
+                    _ => Err(internal("only a struct or a tuple has fields", node.span)),
+                }
+            }
+            Expression::Struct(node) => {
+                let Some(order) = self.structs.get(&node.name.name).cloned() else {
+                    return Err(internal("an unknown struct", node.span));
+                };
+
+                // The values are computed in the order they are written ...
+                let mut given: Vec<(String, Value)> = Vec::with_capacity(node.fields.len());
+
+                for field in &node.fields {
+                    given.push((field.name.name.clone(), self.eval(&field.value, scope)?));
+                }
+
+                // ... and stored in the order of the definition.
+                let mut fields = Vec::with_capacity(order.len());
+
+                for name in order {
+                    let Some(position) = given.iter().position(|(given, _)| *given == name) else {
+                        return Err(internal("a struct field has no value", node.span));
+                    };
+
+                    fields.push((name, given.swap_remove(position).1));
+                }
+
+                Ok(Value::Struct(Rc::new(StructValue {
+                    name: node.name.name.clone(),
+                    fields,
+                })))
+            }
             Expression::Range(node) => {
                 let start = self.eval(&node.start, scope)?;
                 let end = self.eval(&node.end, scope)?;
@@ -982,6 +1064,68 @@ impl<'o> Interpreter<'o> {
             });
         }
 
+        if matches!(function, Zip | Enumerate | Take | Drop) {
+            let Value::Array(items) = self.eval(&node.arguments[0], scope)? else {
+                return Err(internal("a list was expected", span));
+            };
+
+            let result = match function {
+                Zip => {
+                    let Value::Array(others) = self.eval(&node.arguments[1], scope)? else {
+                        return Err(internal("a list was expected", span));
+                    };
+
+                    if items.len() != others.len() {
+                        return Err(error(
+                            RuntimeErrorKind::LengthMismatch {
+                                function: "zip",
+                                first: items.len(),
+                                second: others.len(),
+                            },
+                            span,
+                        ));
+                    }
+
+                    items
+                        .iter()
+                        .zip(others.iter())
+                        .map(|(a, b)| Value::Tuple(Rc::new(vec![a.clone(), b.clone()])))
+                        .collect()
+                }
+                Enumerate => items
+                    .iter()
+                    .enumerate()
+                    .map(|(position, item)| {
+                        Value::Tuple(Rc::new(vec![Value::I32(position as i32), item.clone()]))
+                    })
+                    .collect(),
+                _ => {
+                    let Value::I32(count) = self.eval(&node.arguments[1], scope)? else {
+                        return Err(internal("a count is not an integer", span));
+                    };
+                    let name = if function == Take { "take" } else { "drop" };
+                    let Ok(count) = usize::try_from(count) else {
+                        return Err(error(
+                            RuntimeErrorKind::NegativeCount {
+                                function: name,
+                                count,
+                            },
+                            span,
+                        ));
+                    };
+                    let count = count.min(items.len());
+
+                    if function == Take {
+                        items[..count].to_vec()
+                    } else {
+                        items[count..].to_vec()
+                    }
+                }
+            };
+
+            return Ok(Value::Array(Rc::new(result)));
+        }
+
         if function == ZipWith {
             let (Value::Array(first), Value::Array(second)) = (
                 self.eval(&node.arguments[0], scope)?,
@@ -994,6 +1138,7 @@ impl<'o> Interpreter<'o> {
             if first.len() != second.len() {
                 return Err(error(
                     RuntimeErrorKind::LengthMismatch {
+                        function: "zip_with",
                         first: first.len(),
                         second: second.len(),
                     },
@@ -1636,48 +1781,87 @@ fn element_at(items: &[Value], index: i32) -> Option<Value> {
 
 enum ElementError {
     OutOfBounds { index: i32, length: usize },
-    NotAnArray,
+    WrongKind,
 }
 
-// Runs `change` on the list at `slot[indices[0]][indices[1]]...`.
+// One step from a variable into a part of its value.
+#[derive(Debug, Clone)]
+enum Step {
+    Index(i32),
+    Field(String),
+}
+
+// The part of `slot` that one step leads to. 
+// Shared arrays, tuples and structs are copied first (`Rc::make_mut`), so the change cannot be seen through another variable.
+fn step_into<'v>(
+    slot: &'v mut Value,
+    step: &Step,
+) -> std::result::Result<&'v mut Value, ElementError> {
+    match (slot, step) {
+        (Value::Array(items), Step::Index(index)) => {
+            let length = items.len();
+
+            let Some(position) = usize::try_from(*index).ok().filter(|&p| p < length) else {
+                return Err(ElementError::OutOfBounds {
+                    index: *index,
+                    length,
+                });
+            };
+
+            Ok(&mut Rc::make_mut(items)[position])
+        }
+        (Value::Struct(value), Step::Field(name)) => Rc::make_mut(value)
+            .fields
+            .iter_mut()
+            .find(|(field, _)| field == name)
+            .map(|(_, field)| field)
+            .ok_or(ElementError::WrongKind),
+        (Value::Tuple(items), Step::Field(name)) => {
+            let position: usize = name.parse().map_err(|_| ElementError::WrongKind)?;
+
+            Rc::make_mut(items)
+                .get_mut(position)
+                .ok_or(ElementError::WrongKind)
+        }
+        _ => Err(ElementError::WrongKind),
+    }
+}
+
+// Runs `change` on the list at `slot` followed by `steps`.
 fn with_list<R>(
     slot: &mut Value,
-    indices: &[i32],
+    steps: &[Step],
     change: impl FnOnce(&mut Vec<Value>) -> R,
 ) -> std::result::Result<R, ElementError> {
-    let Value::Array(items) = slot else {
-        return Err(ElementError::NotAnArray);
+    let mut current = slot;
+
+    for step in steps {
+        current = step_into(current, step)?;
+    }
+
+    let Value::Array(items) = current else {
+        return Err(ElementError::WrongKind);
     };
 
-    let Some((&index, rest)) = indices.split_first() else {
-        // Copies the list first if another variable still shares it.
-        return Ok(change(Rc::make_mut(items)));
-    };
-
-    let length = items.len();
-
-    let Some(position) = usize::try_from(index).ok().filter(|&p| p < length) else {
-        return Err(ElementError::OutOfBounds { index, length });
-    };
-
-    with_list(&mut Rc::make_mut(items)[position], rest, change)
+    // Copies the list first if another variable still shares it.
+    Ok(change(Rc::make_mut(items)))
 }
 
-// Changes the list that a place such as `xs` or `rows[0]` names, in place.
+// Changes the list that a place such as `xs`, `rows[0]` or `p.items` names, in place.
 fn modify_list<R>(
     scope: &Rc<Scope<'_>>,
     name: &str,
-    indices: &[i32],
+    steps: &[Step],
     span: Span,
     change: impl FnOnce(&mut Vec<Value>) -> R,
 ) -> Result<R> {
-    match scope.update(name, |slot| with_list(slot, indices, change)) {
+    match scope.update(name, |slot| with_list(slot, steps, change)) {
         Some(Ok(result)) => Ok(result),
         Some(Err(ElementError::OutOfBounds { index, length })) => Err(error(
             RuntimeErrorKind::IndexOutOfBounds { index, length },
             span,
         )),
-        Some(Err(ElementError::NotAnArray)) => Err(internal("a list was expected", span)),
+        Some(Err(ElementError::WrongKind)) => Err(internal("a list was expected", span)),
         None => Err(internal("a list in an unknown variable", span)),
     }
 }
@@ -1700,36 +1884,21 @@ fn slice_bounds(
     Ok((from, to))
 }
 
-// Stores `value` at `slot[indices[0]][indices[1]]...`.
+// Stores `value` at the part of `slot` that `steps` lead to.
 fn set_element(
     slot: &mut Value,
-    indices: &[i32],
+    steps: &[Step],
     value: Value,
 ) -> std::result::Result<(), ElementError> {
-    let Value::Array(items) = slot else {
-        return Err(ElementError::NotAnArray);
-    };
+    let mut current = slot;
 
-    let Some((&index, rest)) = indices.split_first() else {
-        return Err(ElementError::NotAnArray);
-    };
-
-    let length = items.len();
-
-    let Some(position) = usize::try_from(index).ok().filter(|&p| p < length) else {
-        return Err(ElementError::OutOfBounds { index, length });
-    };
-
-    // Copies the array first if another variable still shares it.
-    let items = Rc::make_mut(items);
-
-    if rest.is_empty() {
-        items[position] = value;
-
-        Ok(())
-    } else {
-        set_element(&mut items[position], rest, value)
+    for step in steps {
+        current = step_into(current, step)?;
     }
+
+    *current = value;
+
+    Ok(())
 }
 
 fn eval_literal(node: &LiteralExpression) -> Result<Value> {
@@ -1774,6 +1943,8 @@ fn binary_operation(
                 (Value::Array(_), Value::Array(_))
                     | (Value::Option(_), Value::Option(_))
                     | (Value::Result(_), Value::Result(_))
+                    | (Value::Tuple(_), Value::Tuple(_))
+                    | (Value::Struct(_), Value::Struct(_))
             );
 
             if same_kind {
@@ -2070,8 +2241,8 @@ fn extreme(items: &[Value], largest: bool) -> Option<Value> {
     best.or_else(|| items.first()).cloned()
 }
 
-// Every name an expression mentions, including the ones inside lambdas in it. A lambda
-// uses this to find the variables it has to copy.
+// Every name an expression mentions, including the ones inside lambdas in it. 
+// A lambda uses this to find the variables it has to copy.
 fn collect_names(expression: &Expression, names: &mut Vec<String>) {
     match expression {
         Expression::Literal(_) => {}
@@ -2109,6 +2280,17 @@ fn collect_names(expression: &Expression, names: &mut Vec<String>) {
                 }
             }
         }
+        Expression::Tuple(node) => {
+            for element in &node.elements {
+                collect_names(element, names);
+            }
+        }
+        Expression::Field(node) => collect_names(&node.target, names),
+        Expression::Struct(node) => {
+            for field in &node.fields {
+                collect_names(&field.value, names);
+            }
+        }
         Expression::Lambda(node) => match &node.body {
             LambdaBody::Expression(body) => collect_names(body, names),
             LambdaBody::Block(block) => collect_block_names(&block.statements, names),
@@ -2123,8 +2305,10 @@ fn collect_block_names(statements: &[Statement], names: &mut Vec<String>) {
             Statement::VariableDeclaration(node) => collect_names(&node.value, names),
             Statement::ConstantDeclaration(node) => collect_names(&node.value, names),
             Statement::Assignment(node) => {
-                for index in &node.indices {
-                    collect_names(index, names);
+                for step in &node.path {
+                    if let Accessor::Index(index) = step {
+                        collect_names(index, names);
+                    }
                 }
 
                 collect_names(&node.value, names);
@@ -2163,6 +2347,7 @@ fn collect_block_names(statements: &[Statement], names: &mut Vec<String>) {
             Statement::Expression(node) => collect_names(&node.expression, names),
             // A function defined inside cannot see variables from around it.
             Statement::FunctionDefinition(_)
+            | Statement::StructDefinition(_)
             | Statement::Break(_)
             | Statement::Continue(_)
             | Statement::Import(_) => {}

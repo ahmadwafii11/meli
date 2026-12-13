@@ -22,7 +22,7 @@ enum Mutation {
     Other(&'static str),
 }
 
-pub const BUILTIN_FUNCTIONS: [(&str, Arity); 72] = [
+pub const BUILTIN_FUNCTIONS: [(&str, Arity); 76] = [
     ("length", Arity::Exactly(1)),
     ("text", Arity::Exactly(1)),
     ("zeros", Arity::Any),
@@ -95,6 +95,10 @@ pub const BUILTIN_FUNCTIONS: [(&str, Arity); 72] = [
     ("all", Arity::Exactly(2)),
     ("flat_map", Arity::Exactly(2)),
     ("zip_with", Arity::Exactly(3)),
+    ("zip", Arity::Exactly(2)),
+    ("enumerate", Arity::Exactly(1)),
+    ("take", Arity::Exactly(2)),
+    ("drop", Arity::Exactly(2)),
 ];
 
 #[derive(Clone, Copy)]
@@ -188,13 +192,15 @@ impl Resolver {
     // Functions are visible in their whole scope, so their names are declared before any statement of that scope is checked.
     fn visit_statements(&mut self, statements: &[Statement]) {
         for statement in statements {
-            if let Statement::FunctionDefinition(function) = statement {
-                self.declare(
+            match statement {
+                Statement::FunctionDefinition(function) => self.declare(
                     &function.name,
                     SymbolKind::Function {
                         arity: function.parameters.len(),
                     },
-                );
+                ),
+                Statement::StructDefinition(node) => self.declare(&node.name, SymbolKind::Struct),
+                _ => {}
             }
         }
 
@@ -229,13 +235,21 @@ impl Resolver {
             Statement::Assignment(node) => {
                 self.visit_assignment(node);
 
-                for index in &node.indices {
-                    self.visit_expression(index);
+                for step in &node.path {
+                    if let Accessor::Index(index) = step {
+                        self.visit_expression(index);
+                    }
                 }
 
                 self.visit_expression(&node.value);
             }
             Statement::FunctionDefinition(node) => self.visit_function(node),
+            Statement::StructDefinition(node) => {
+                // Scope 0 holds the built-ins and scope 1 the program.
+                if self.scopes.depth() != 2 {
+                    self.error(SemanticErrorKind::StructNotAtTopLevel, node.span);
+                }
+            }
             Statement::Conditional(node) => {
                 for branch in &node.branches {
                     self.visit_expression(&branch.condition);
@@ -351,9 +365,10 @@ impl Resolver {
                 SemanticErrorKind::AssignToImmutable { name }
             }
             SymbolKind::Constant => SemanticErrorKind::AssignToConstant { name },
-            SymbolKind::Function { .. } | SymbolKind::VariadicFunction | SymbolKind::Module => {
-                SemanticErrorKind::AssignToNonVariable { name }
-            }
+            SymbolKind::Function { .. }
+            | SymbolKind::VariadicFunction
+            | SymbolKind::Module
+            | SymbolKind::Struct => SemanticErrorKind::AssignToNonVariable { name },
         };
 
         self.error(kind, assignment.target.span);
@@ -391,7 +406,38 @@ impl Resolver {
         match expression {
             Expression::Literal(_) => {}
             Expression::Identifier(identifier) => {
-                self.resolve(identifier);
+                if let Some(symbol) = self.resolve(identifier) {
+                    if symbol.kind == SymbolKind::Struct {
+                        self.error(
+                            SemanticErrorKind::StructUsedAsValue {
+                                name: identifier.name.clone(),
+                            },
+                            identifier.span,
+                        );
+                    }
+                }
+            }
+            Expression::Tuple(node) => {
+                for element in &node.elements {
+                    self.visit_expression(element);
+                }
+            }
+            Expression::Field(node) => self.visit_expression(&node.target),
+            Expression::Struct(node) => {
+                if let Some(symbol) = self.resolve(&node.name) {
+                    if symbol.kind != SymbolKind::Struct {
+                        self.error(
+                            SemanticErrorKind::NotAStruct {
+                                name: node.name.name.clone(),
+                            },
+                            node.name.span,
+                        );
+                    }
+                }
+
+                for field in &node.fields {
+                    self.visit_expression(&field.value);
+                }
             }
             Expression::Unary(node) => self.visit_expression(&node.operand),
             Expression::Binary(node) => {
@@ -478,6 +524,12 @@ impl Resolver {
                     SymbolKind::Function { .. }
                     | SymbolKind::VariadicFunction
                     | SymbolKind::Variable { .. } => {}
+                    SymbolKind::Struct => self.error(
+                        SemanticErrorKind::StructNeedsFieldNames {
+                            name: callee.name.clone(),
+                        },
+                        call.span,
+                    ),
                     _ => self.error(
                         SemanticErrorKind::NotCallable {
                             name: callee.name.clone(),
@@ -540,8 +592,10 @@ impl Resolver {
             return;
         };
 
-        for index in indices {
-            self.visit_expression(index);
+        for step in indices {
+            if let PlaceStep::Index(index) = step {
+                self.visit_expression(index);
+            }
         }
 
         let Some(symbol) = self.resolve(identifier) else {
