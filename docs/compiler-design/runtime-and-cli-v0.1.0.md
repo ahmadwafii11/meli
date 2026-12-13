@@ -159,6 +159,12 @@ Operan dan argumen fungsi dievaluasi dari kiri ke kanan. Nilai sebuah deklarasi 
 - Karena nilai disalin saat pembuatan, mengubah `var` sesudahnya tidak berpengaruh pada closure, dan setiap putaran loop membuat closure sendiri.
 - `map`, `filter`, `reduce`, `min_by`, `max_by` memanggil fungsi untuk tiap elemen dari kiri ke kanan; error runtime menghentikan program. `min_by`/`max_by` memilih kunci terbaik pertama dan mengabaikan kunci `NaN` kecuali semuanya `NaN` (lalu elemen pertama).
 
+### 5.8c-6. Lambda berblok, lambda bernama, dan fungsi list baru (Tahap 22)
+
+- Memanggil closure berbadan blok menjalankan pernyataannya di scope panggilan dengan `exec_block`: `Flow::Return` menjadi hasil, `Flow::Normal` menjadi `nothing`. `return` hanya keluar dari lambda itu. Salinan variabel tangkapan berada di scope perantara di atas scope parameter, sehingga variabel lokal dengan nama yang sama menutupinya. `collect_block_names` mencari nama yang harus disalin di seluruh pernyataan blok.
+- Lambda bernama: `Closure` membawa `name`; saat dipanggil, nama itu diikat ke closure itu sendiri di scope perantara. Closure tidak menyimpan dirinya (tidak ada siklus `Rc`). Rekursi dibatasi kedalaman panggilan 1000 (`StackOverflow`). `show` mencetak `<lambda nama>` atau `<lambda>`.
+- `for_each` memanggil fungsi untuk tiap elemen dari kiri ke kanan; `any` berhenti pada `true` pertama dan `all` pada `false` pertama (list kosong: `false` dan `true`); `flat_map` menyambung hasil dan dibatasi 10.000.000 elemen (`ListTooLong`); `zip_with` memanggil fungsi pada pasangan sejajar dan memberi `LengthMismatch` bila panjang berbeda, sebelum memanggil fungsi sekali pun. Error runtime dari fungsi menghentikan program.
+
 ### 5.8d. Option dan Result
 
 - Dua varian `Value`: `Option(Option<Box<Value>>)` dan `Result(Result<Box<Value>, String>)`. Semantik nilai; `==`/`!=` membandingkan isi.

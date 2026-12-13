@@ -22,7 +22,7 @@ enum Mutation {
     Other(&'static str),
 }
 
-pub const BUILTIN_FUNCTIONS: [(&str, Arity); 67] = [
+pub const BUILTIN_FUNCTIONS: [(&str, Arity); 72] = [
     ("length", Arity::Exactly(1)),
     ("text", Arity::Exactly(1)),
     ("zeros", Arity::Any),
@@ -90,6 +90,11 @@ pub const BUILTIN_FUNCTIONS: [(&str, Arity); 67] = [
     ("reduce", Arity::Exactly(3)),
     ("min_by", Arity::Exactly(2)),
     ("max_by", Arity::Exactly(2)),
+    ("for_each", Arity::Exactly(2)),
+    ("any", Arity::Exactly(2)),
+    ("all", Arity::Exactly(2)),
+    ("flat_map", Arity::Exactly(2)),
+    ("zip_with", Arity::Exactly(3)),
 ];
 
 #[derive(Clone, Copy)]
@@ -106,6 +111,7 @@ pub fn analyze(program: &Program) -> Result<(), Vec<SemanticError>> {
         errors: Vec::new(),
         function_depth: 0,
         loop_depth: 0,
+        lambda_start: None,
     };
 
     resolver.scopes.push(false);
@@ -147,9 +153,17 @@ struct Resolver {
     errors: Vec<SemanticError>,
     function_depth: usize,
     loop_depth: usize, // How many loops enclose the statement being visited, within the current function.
+    lambda_start: Option<usize>, // The index of the first scope inside the innermost lambda; variables found in an earlier scope are copies there and cannot be changed.
 }
 
 impl Resolver {
+    fn is_captured(&self, name: &str) -> bool {
+        match (self.lambda_start, self.scopes.lookup(name)) {
+            (Some(start), Some(found)) => found.depth < start,
+            _ => false,
+        }
+    }
+
     fn error(&mut self, kind: SemanticErrorKind, span: Span) {
         self.errors.push(SemanticError::new(kind, span));
     }
@@ -323,7 +337,16 @@ impl Resolver {
         let name = assignment.target.name.clone();
 
         let kind = match symbol.kind {
-            SymbolKind::Variable { mutable: true } => return,
+            SymbolKind::Variable { mutable: true } => {
+                if self.is_captured(&assignment.target.name) {
+                    self.error(
+                        SemanticErrorKind::CannotChangeCapturedVariable { name },
+                        assignment.target.span,
+                    );
+                }
+
+                return;
+            }
             SymbolKind::Variable { mutable: false } => {
                 SemanticErrorKind::AssignToImmutable { name }
             }
@@ -390,16 +413,7 @@ impl Resolver {
                     self.visit_expression(element);
                 }
             }
-            Expression::Lambda(node) => {
-                // The parameters live in a scope of their own; the body sees the variables around the lambda, which the closure copies when it is made.
-                self.in_scope(false, |this| {
-                    for parameter in &node.parameters {
-                        this.declare(&parameter.name, SymbolKind::Variable { mutable: false });
-                    }
-
-                    this.visit_expression(&node.body);
-                });
-            }
+            Expression::Lambda(node) => self.visit_lambda(node),
             Expression::Interpolated(node) => {
                 for part in &node.parts {
                     if let StringPart::Expression(expression) = part {
@@ -408,6 +422,43 @@ impl Resolver {
                 }
             }
         }
+    }
+
+    fn visit_lambda(&mut self, node: &LambdaExpression) {
+        // The name of a lambda is visible inside its body only. 
+        // The parameters live in a scope of their own, and the body sees the variables around the lambda, which the closure copies when it is made.
+        let outer_start = self.lambda_start.replace(self.scopes.depth());
+
+        self.in_scope(false, |this| {
+            if let Some(name) = &node.name {
+                this.declare(
+                    name,
+                    SymbolKind::Function {
+                        arity: node.parameters.len(),
+                    },
+                );
+            }
+
+            this.in_scope(false, |this| {
+                for parameter in &node.parameters {
+                    this.declare(&parameter.name, SymbolKind::Variable { mutable: false });
+                }
+
+                match &node.body {
+                    LambdaBody::Expression(body) => this.visit_expression(body),
+                    LambdaBody::Block(block) => {
+                        let outer_loops = std::mem::replace(&mut this.loop_depth, 0);
+
+                        this.function_depth += 1;
+                        this.visit_statements(&block.statements);
+                        this.function_depth -= 1;
+                        this.loop_depth = outer_loops;
+                    }
+                }
+            });
+        });
+
+        self.lambda_start = outer_start;
     }
 
     fn visit_call(&mut self, call: &FunctionCall) {
@@ -497,7 +548,16 @@ impl Resolver {
             return;
         };
 
-        if symbol.kind != (SymbolKind::Variable { mutable: true }) {
+        if symbol.kind == (SymbolKind::Variable { mutable: true })
+            && self.is_captured(&identifier.name)
+        {
+            self.error(
+                SemanticErrorKind::CannotChangeCapturedVariable {
+                    name: identifier.name.clone(),
+                },
+                identifier.span,
+            );
+        } else if symbol.kind != (SymbolKind::Variable { mutable: true }) {
             let name = identifier.name.clone();
 
             self.error(

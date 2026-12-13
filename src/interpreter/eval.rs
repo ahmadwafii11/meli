@@ -101,6 +101,11 @@ pub fn run_program(program: &Program, input: &mut dyn BufRead, output: &mut dyn 
         ("reduce", ValueFunction::Reduce),
         ("min_by", ValueFunction::MinBy),
         ("max_by", ValueFunction::MaxBy),
+        ("for_each", ValueFunction::ForEach),
+        ("any", ValueFunction::Any),
+        ("all", ValueFunction::All),
+        ("flat_map", ValueFunction::FlatMap),
+        ("zip_with", ValueFunction::ZipWith),
     ] {
         prelude.declare(name, Binding::Builtin(BuiltinFunction::Value(function)));
     }
@@ -417,19 +422,23 @@ impl<'o> Interpreter<'o> {
             Expression::Lambda(node) => {
                 let mut names = Vec::new();
 
-                collect_names(&node.body, &mut names);
+                match &node.body {
+                    LambdaBody::Expression(body) => collect_names(body, &mut names),
+                    LambdaBody::Block(block) => collect_block_names(&block.statements, &mut names),
+                }
 
                 let mut captured: Vec<(String, Value)> = Vec::new();
 
                 for name in names {
                     let is_parameter = node.parameters.iter().any(|p| p.name.name == name);
+                    let is_itself = node.name.as_ref().is_some_and(|own| own.name == name);
 
-                    if is_parameter || captured.iter().any(|(known, _)| *known == name) {
+                    if is_parameter || is_itself || captured.iter().any(|(known, _)| *known == name)
+                    {
                         continue;
                     }
 
-                    // Functions are found by name wherever they are called; only
-                    // variables and constants are copied.
+                    // Functions are found by name wherever they are called; only variables and constants are copied.
                     if let Some(Binding::Value(value)) = scope.get(&name) {
                         captured.push((name, value));
                     }
@@ -441,6 +450,7 @@ impl<'o> Interpreter<'o> {
 
                 Ok(Value::Closure(Rc::new(Closure {
                     lambda: key,
+                    name: node.name.as_ref().map(|own| own.name.clone()),
                     captured,
                 })))
             }
@@ -535,8 +545,8 @@ impl<'o> Interpreter<'o> {
     }
 
     fn eval_call<'a>(&mut self, node: &'a FunctionCall, scope: &Rc<Scope<'a>>) -> Result<Value> {
-        let Expression::Identifier(callee) = node.callee.as_ref() else {    
-            let function = self.eval(&node.callee, scope)?;  // `functions[0](3)`: the callee is any expression with a function value.
+        let Expression::Identifier(callee) = node.callee.as_ref() else {
+            let function = self.eval(&node.callee, scope)?; // `functions[0](3)`: the callee is any expression with a function value.
             let arguments = self.eval_arguments(node, scope)?;
 
             return self.call_value(&function, arguments, scope, node.span);
@@ -629,7 +639,7 @@ impl<'o> Interpreter<'o> {
 
     fn call_closure<'a>(
         &mut self,
-        closure: &Closure,
+        closure: &Rc<Closure>,
         arguments: Vec<Value>,
         scope: &Rc<Scope<'a>>,
         span: Span,
@@ -648,18 +658,36 @@ impl<'o> Interpreter<'o> {
         let Some(lambda) = global.get_lambda(closure.lambda) else {
             return Err(internal("a closure has no lambda", span));
         };
-        let call_scope = Scope::new(Some(global));
+        let copies = Scope::new(Some(global));
 
         for (name, value) in &closure.captured {
-            call_scope.declare(name, Binding::Value(value.clone()));
+            copies.declare(name, Binding::Value(value.clone()));
         }
+
+        // A named lambda finds itself by its name, which is how it recurses.
+        if let Some(name) = &closure.name {
+            copies.declare(name, Binding::Value(Value::Closure(Rc::clone(closure))));
+        }
+
+        let call_scope = Scope::new(Some(copies));
 
         for (parameter, value) in lambda.parameters.iter().zip(arguments) {
             call_scope.declare(&parameter.name.name, Binding::Value(value));
         }
 
         self.depth += 1;
-        let result = self.eval(&lambda.body, &call_scope);
+        let result = match &lambda.body {
+            LambdaBody::Expression(body) => self.eval(body, &call_scope),
+            LambdaBody::Block(block) => match self.exec_block(&block.statements, &call_scope) {
+                Ok(Flow::Return(value)) => Ok(value),
+                Ok(Flow::Normal) => Ok(Value::Unit),
+                // Name resolution does not let a loop statement leave its lambda.
+                Ok(Flow::Break | Flow::Continue) => {
+                    Err(internal("`break` or `continue` outside a loop", span))
+                }
+                Err(error) => Err(error),
+            },
+        };
         self.depth -= 1;
 
         result
@@ -910,6 +938,76 @@ impl<'o> Interpreter<'o> {
             let popped = modify_list(scope, &name, &indices, span, |items| items.pop())?;
 
             return Ok(Value::Option(popped.map(Box::new)));
+        }
+
+        if matches!(function, ForEach | Any | All | FlatMap) {
+            let Value::Array(items) = self.eval(&node.arguments[0], scope)? else {
+                return Err(internal("a list was expected", span));
+            };
+            let apply = self.eval(&node.arguments[1], scope)?;
+            let mut joined: Vec<Value> = Vec::new();
+
+            for item in items.iter() {
+                let outcome = self.call_value(&apply, vec![item.clone()], scope, span)?;
+
+                match function {
+                    // `any` stops at the first true, `all` at the first false.
+                    Any if outcome == Value::Bool(true) => return Ok(Value::Bool(true)),
+                    All if outcome == Value::Bool(false) => return Ok(Value::Bool(false)),
+                    FlatMap => {
+                        let Value::Array(part) = outcome else {
+                            return Err(internal("`flat_map` needs lists", span));
+                        };
+
+                        if joined.len() + part.len() > MAX_LIST_ELEMENTS {
+                            return Err(error(
+                                RuntimeErrorKind::ListTooLong {
+                                    limit: MAX_LIST_ELEMENTS,
+                                },
+                                span,
+                            ));
+                        }
+
+                        joined.extend(part.iter().cloned());
+                    }
+                    _ => {}
+                }
+            }
+
+            return Ok(match function {
+                ForEach => Value::Unit,
+                Any => Value::Bool(false),
+                All => Value::Bool(true),
+                _ => Value::Array(Rc::new(joined)),
+            });
+        }
+
+        if function == ZipWith {
+            let (Value::Array(first), Value::Array(second)) = (
+                self.eval(&node.arguments[0], scope)?,
+                self.eval(&node.arguments[1], scope)?,
+            ) else {
+                return Err(internal("lists were expected", span));
+            };
+            let combine = self.eval(&node.arguments[2], scope)?;
+
+            if first.len() != second.len() {
+                return Err(error(
+                    RuntimeErrorKind::LengthMismatch {
+                        first: first.len(),
+                        second: second.len(),
+                    },
+                    span,
+                ));
+            }
+
+            let mut results = Vec::with_capacity(first.len());
+
+            for (a, b) in first.iter().zip(second.iter()) {
+                results.push(self.call_value(&combine, vec![a.clone(), b.clone()], scope, span)?);
+            }
+
+            return Ok(Value::Array(Rc::new(results)));
         }
 
         if matches!(function, Map | Filter | MinBy | MaxBy | Reduce) {
@@ -1972,8 +2070,8 @@ fn extreme(items: &[Value], largest: bool) -> Option<Value> {
     best.or_else(|| items.first()).cloned()
 }
 
-// Every name an expression mentions, including the ones inside lambdas in it. 
-// A lambda uses this to find the variables it has to copy.
+// Every name an expression mentions, including the ones inside lambdas in it. A lambda
+// uses this to find the variables it has to copy.
 fn collect_names(expression: &Expression, names: &mut Vec<String>) {
     match expression {
         Expression::Literal(_) => {}
@@ -2011,6 +2109,63 @@ fn collect_names(expression: &Expression, names: &mut Vec<String>) {
                 }
             }
         }
-        Expression::Lambda(node) => collect_names(&node.body, names),
+        Expression::Lambda(node) => match &node.body {
+            LambdaBody::Expression(body) => collect_names(body, names),
+            LambdaBody::Block(block) => collect_block_names(&block.statements, names),
+        },
+    }
+}
+
+// The same for the statements of a lambda with a block body.
+fn collect_block_names(statements: &[Statement], names: &mut Vec<String>) {
+    for statement in statements {
+        match statement {
+            Statement::VariableDeclaration(node) => collect_names(&node.value, names),
+            Statement::ConstantDeclaration(node) => collect_names(&node.value, names),
+            Statement::Assignment(node) => {
+                for index in &node.indices {
+                    collect_names(index, names);
+                }
+
+                collect_names(&node.value, names);
+            }
+            Statement::Conditional(node) => {
+                for branch in &node.branches {
+                    collect_names(&branch.condition, names);
+                    collect_block_names(&branch.body.statements, names);
+                }
+
+                if let Some(body) = &node.else_body {
+                    collect_block_names(&body.statements, names);
+                }
+            }
+            Statement::Match(node) => {
+                collect_names(&node.scrutinee, names);
+
+                for case in &node.cases {
+                    collect_block_names(&case.body.statements, names);
+                }
+            }
+            Statement::ForLoop(node) => {
+                collect_names(&node.iterable, names);
+                collect_block_names(&node.body.statements, names);
+            }
+            Statement::WhileLoop(node) => {
+                collect_names(&node.condition, names);
+                collect_block_names(&node.body.statements, names);
+            }
+            Statement::Return(node) => {
+                if let Some(value) = &node.value {
+                    collect_names(value, names);
+                }
+            }
+            Statement::Show(node) => collect_names(&node.value, names),
+            Statement::Expression(node) => collect_names(&node.expression, names),
+            // A function defined inside cannot see variables from around it.
+            Statement::FunctionDefinition(_)
+            | Statement::Break(_)
+            | Statement::Continue(_)
+            | Statement::Import(_) => {}
+        }
     }
 }

@@ -12,6 +12,7 @@ pub enum RuntimeErrorKind {
     EndOfInput, // `ask` when there is no more input
     UnwrapFailed { message: String }, // `unwrap` of a `none` or a `fail`, or `error_of` of an `ok`.
     ListTooLong { limit: usize }, // A List that would hold more elements than the limit.
+    LengthMismatch { first: usize, second: usize }, // `zip_with` on two lists of different lengths.
     EmptySeparator, // `split` with an empty separator.
     EmptySum,
     EmptySearch, // `count(text, "")`.
@@ -43,6 +44,7 @@ impl fmt::Display for RuntimeErrorKind {
             RuntimeErrorKind::DivisionByZero => write!(f, "division by zero"),
             RuntimeErrorKind::IndexOutOfBounds { index, length } => write!(f, "index {index} is out of bounds for an array of length {length}"),
             RuntimeErrorKind::StringTooLong { limit } => write!(f, "the string would be longer than {limit} bytes; is a loop making it grow forever?"),
+            RuntimeErrorKind::LengthMismatch { first, second } => write!(f, "`zip_with` needs two lists of the same length, but they have {first} and {second} elements"),
             RuntimeErrorKind::ListTooLong { limit } => write!(f, "a list would hold more than {limit} elements"),
             RuntimeErrorKind::InvalidSlice { start, end, length } => write!(f, "cannot slice from {start} to {end} a value of length {length}; it need 0 <= start <= end <= {length}"),
             RuntimeErrorKind::EmptySum => write!(f, "cannot take the `sum` of an empty list; check `length` first"),

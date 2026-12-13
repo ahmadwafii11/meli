@@ -83,3 +83,30 @@ define function do_twice(action: Function[i32 -> nothing], n: i32):
     action(n + 1)
 
 do_twice(say, 10)
+
+# A lambda with several statements has a block body. It must be the whole value of
+# `let`, `var`, `set` or `return`, so bind it to a name before passing it on.
+let grade: Function[i32 -> String] be function(score):
+    when score is greater than 79:
+        return "A"
+    when score is greater than 59:
+        return "B"
+    return "C"
+
+show map([95, 70, 30], grade)
+
+# A named lambda can call itself.
+let factorial be function fact(n: i32) returns i32:
+    when n is less than 2:
+        return 1
+    return n * fact(n - 1)
+
+show factorial(6)
+
+# Going through every item, asking questions about them, and joining lists.
+for_each([1, 2], say)
+
+show any(numbers, function(n) -> n is greater than 4)
+show all(numbers, function(n) -> n is greater than 4)
+show flat_map([1, 2, 3], function(n) -> [n, n * 10])
+show zip_with([1, 2, 3], [10, 20, 30], function(a, b) -> a + b)

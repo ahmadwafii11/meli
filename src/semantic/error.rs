@@ -10,6 +10,18 @@ pub enum SemanticErrorKind {
     AlreadyDeclared { name: String, previous: Span },
     AssignToImmutable { name: String }, // `set` on a `let` variable, a parameter, or a loop variable.
     AssignToConstant { name: String },    
+    CannotChangeCapturedVariable { name: String }, // value, which holds only a copy of it.
+    UnknownField { type_name: String, field: String }, // The field is not part of the struct (or the position is not part of the tuple).
+    TupleIndexOutOfRange { field: String, length: usize }, // `pair.5` on a tuple of two, or `pair.name` on a tuple.
+    NoFields { found: Type }, // `x.field` where `x` is neither a struct nor a tuple.
+    DuplicateFieldValue { field: String }, // `Point(x: 1, x: 2)`
+    MissingFields { struct_name: String, fields: Vec<String> }, // `Point(x: 1)` without `y`.
+    DuplicateFieldDeclaration { struct_name: String, field: String }, // `define struct` with the same field name twice.
+    RecursiveStruct { name: String }, // A struct that holds itself, directly or through other structs.
+    StructNotAtTopLevel, // `define struct` inside a function or a block.
+    NotAStruct { name: String }, // `Point(x: 1)` where `Point` is not a struct.
+    StructNeedsFieldNames { name: String }, // `Point(1, 2)`: a struct is built with field names.
+    StructUsedAsValue { name: String }, // `let p be Point`: a struct name is not a value.
     AssignToNonVariable { name: String }, // `set` on a function or a module.
     ReturnOutsideFunction,
     BreakOutsideLoop,
@@ -103,6 +115,29 @@ impl fmt::Display for SemanticErrorKind {
             SemanticErrorKind::UndefinedName { name } => write!(f, "undefined name `{name}`"),
             SemanticErrorKind::AlreadyDeclared { name, previous } => write!(f, "`{name}` is already declared in this scope (first declared at line {}, column {})", previous.start.line, previous.start.column),
             SemanticErrorKind::AssignToImmutable { name } => write!(f, "cannot assign to `{name}` because it is not declared with `var`"),
+            SemanticErrorKind::CannotChangeCapturedVariable { name } => write!(f, "cannot change `{name}` inside a function value: it was declared outside and the function only holds a copy of it"),
+            SemanticErrorKind::UnknownField { type_name, field } => write!(f, "`{type_name}` has no field `{field}`"),
+            SemanticErrorKind::TupleIndexOutOfRange { field, length } => write!(f, "a tuple of {length} has the positions 0 to {}, so `.{field}` is not one of them", length - 1),
+            SemanticErrorKind::NoFields { found } => write!(f, "a value of type {found} has no fields"),
+            SemanticErrorKind::DuplicateFieldValue { field } => write!(f, "the field `{field}` is given more than once"),
+            SemanticErrorKind::MissingFields {
+                struct_name,
+                fields,
+            } => write!(
+                f,
+                "`{struct_name}` needs a value for {}",
+                fields
+                    .iter()
+                    .map(|name| format!("`{name}`"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+            SemanticErrorKind::DuplicateFieldDeclaration { struct_name, field } => write!(f, "`{struct_name}` declares the field `{field}` twice"),
+            SemanticErrorKind::RecursiveStruct { name } => write!(f, "the struct `{name}` contains itself, directly or through another struct"),
+            SemanticErrorKind::StructNotAtTopLevel => write!(f, "a struct can only be defined at the top level of the program"),
+            SemanticErrorKind::NotAStruct { name } => write!(f, "`{name}` is not a struct, so it cannot be built with field names"),
+            SemanticErrorKind::StructNeedsFieldNames { name } => write!(f, "build the struct `{name}` with field names, such as `{name}(field: value)`"),
+            SemanticErrorKind::StructUsedAsValue { name } => write!(f, "`{name}` is a struct, not a value; build one with `{name}(field: value)`"),
             SemanticErrorKind::AssignToConstant { name } => write!(f, "cannot assign to constant `{name}`"),
             SemanticErrorKind::AssignToNonVariable { name } => write!(f, "cannot assign to `{name}` because it is not a variable"),
             SemanticErrorKind::ReturnOutsideFunction => write!(f, "`return` is only allowed inside a function"),

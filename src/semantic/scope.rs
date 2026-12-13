@@ -33,6 +33,7 @@ struct Scope<S> {
 pub struct Lookup<S> {
     pub symbol: S,
     pub crossed_function: bool, // The search left a function body to find the symbol.
+    pub depth: usize, // The index of the scope that holds the symbol; the outermost scope is 0.
 }
 
 // A stack of scopes holding symbols of type `S`. 
@@ -71,6 +72,11 @@ impl<S: Clone> ScopeStack<S> {
         Ok(())
     }
 
+    // How many scopes are open; the next scope pushed gets this index.
+    pub fn depth(&self) -> usize {
+        self.scopes.len()
+    }
+
     pub fn get_in_current(&self, name: &str) -> Option<S> {
         self.scopes.last()?.symbols.get(name).cloned()
     }
@@ -79,11 +85,12 @@ impl<S: Clone> ScopeStack<S> {
     pub fn lookup(&self, name: &str) -> Option<Lookup<S>> {
         let mut crossed_function = false;
 
-        for scope in self.scopes.iter().rev() {
+        for (depth, scope) in self.scopes.iter().enumerate().rev() {
             if let Some(symbol) = scope.symbols.get(name) {
                 return Some(Lookup {
                     symbol: symbol.clone(),
                     crossed_function,
+                    depth,
                 });
             }
 

@@ -42,7 +42,7 @@ pub enum BuiltinFunction {
     Split,
     Join,
     Lines,
-    ReadLines, 
+    ReadLines,
     WriteLines,
     Value(ValueFunction),
 }
@@ -96,6 +96,11 @@ pub enum ValueFunction {
     Reduce,
     MinBy,
     MaxBy,
+    ForEach,
+    Any,
+    All,
+    FlatMap,
+    ZipWith,
 }
 
 // A run-time scope. 

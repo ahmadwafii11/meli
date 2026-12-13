@@ -1,4 +1,4 @@
-use crate::ast::TypeExpression;
+use crate::ast::{Block, TypeExpression};
 use crate::span::Span;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -157,9 +157,17 @@ pub struct ArrayExpression {
 // `function(n: i32) -> n * 2`: an anonymous function with one expression as its body.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LambdaExpression {
+    pub name: Option<Identifier>, // `function fact(n: i32) returns i32:`: visible only inside its own body.
     pub parameters: Vec<LambdaParameter>,
-    pub body: Box<Expression>,
+    pub return_type: Option<TypeExpression>, // Only the block form can write it: `function(n: i32) returns i32:`.
+    pub body: LambdaBody,
     pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum LambdaBody {
+    Expression(Box<Expression>), // `function(n) -> n * 2`
+    Block(Block), // `function(n):` followed by an indented block.
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -177,7 +185,7 @@ pub struct InterpolatedString {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum StringPart {    
+pub enum StringPart {
     Text(String), // Already decoded: escapes are resolved and `{{` is `{`.
     Expression(Expression),
 }

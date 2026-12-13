@@ -22,6 +22,10 @@ pub enum ParseErrorKind {
     InvalidConditionalStructure { reason: &'static str },
     InvalidPattern { found: String },  // A `case` pattern that is not `some(x)`, `none`, `ok(x)`, `fail(x)` or `_`.
     EmptyMatch, // A `match` with no `case`.
+    MixedFieldArguments, // `Point(x: 1, 2)`: some arguments have a name and some do not.
+    TupleNeedsTwoElements, // `(x,)` or `()`: a tuple has at least two elements.
+    InvalidFieldName { found: String }, // `p.` followed by something other than a field name or a position.
+    BlockLambdaNotAllowedHere, // `function(n):` with a block, somewhere other than the value of `let`, `var`, `set` or `return`.
     IntegerOutOfRange,
     FloatOutOfRange,
     InvalidInterpolation(&'static str), // Something other than one expression inside `{...}` of a format string.
@@ -147,6 +151,10 @@ impl fmt::Display for ParseErrorKind {
             ParseErrorKind::InvalidFunctionDeclaration { expected, found } => write!(f, "invalid function declaration: expected {expected}, found {found}"),
             ParseErrorKind::InvalidConditionalStructure { reason } => write!(f, "{reason}"),
             ParseErrorKind::InvalidPattern { found } => write!(f, "{found} is not a pattern; use `some(name)`, `none`, `ok(name)`, `fail(name)` or `_`"),
+            ParseErrorKind::BlockLambdaNotAllowedHere => write!(f, "a function with a block body can only be the whole value of `let`, `var`, `set` or `return`; bind it to a variable first, or use `->` with one expression"),
+            ParseErrorKind::MixedFieldArguments => write!(f, "give every field a name (`Point(x: 1, y: 2)`) or none of them (a function call)"),
+            ParseErrorKind::TupleNeedsTwoElements => write!(f, "a tuple has at least two elements, such as `(1, \"a\")`"),
+            ParseErrorKind::InvalidFieldName { found } => write!(f, "expected a field name or a position after `.`, found {found}"),
             ParseErrorKind::EmptyMatch => write!(f, "a `match` needs at least one `case`"),
             ParseErrorKind::IntegerOutOfRange => write!(f, "integer literal is out of range"),
             ParseErrorKind::FloatOutOfRange => write!(f, "float literal is out of range"),

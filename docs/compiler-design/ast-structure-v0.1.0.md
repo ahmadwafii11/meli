@@ -1167,7 +1167,7 @@ Bagian ini mencatat bentuk AST yang benar-benar diimplementasikan di `src/ast/`.
 
 ### 15.1.2. Lambda
 
-`Expression::Lambda(Box<LambdaExpression>)` dengan `LambdaExpression { parameters: Vec<LambdaParameter>, body: Box<Expression>, span }` dan `LambdaParameter { name: Identifier, type_annotation: Option<TypeExpression>, span }`. Tipe parameter boleh kosong; checker mengisinya dari tipe fungsi yang diharapkan konteks.
+`Expression::Lambda(Box<LambdaExpression>)` dengan `LambdaExpression { name: Option<Identifier>, parameters: Vec<LambdaParameter>, return_type: Option<TypeExpression>, body: LambdaBody, span }`, `LambdaBody::{Expression(Box<Expression>), Block(Block)}` (bentuk blok dengan `returns` opsional; `return_type` selalu `None` untuk bentuk `->`), dan `LambdaParameter { name: Identifier, type_annotation: Option<TypeExpression>, span }`. Tipe parameter boleh kosong; checker mengisinya dari tipe fungsi yang diharapkan konteks.
 
 ### 15.2. Metode bantu
 

@@ -1001,9 +1001,123 @@ slices.MaxFunc(names, func(a, b string) int { return cmp.Compare(len(a), len(b))
 ```
 
 Python dan JavaScript menangkap *variabel* (lambda melihat nilai terbaru), Rust meminjam atau
-memindahkan variabel, sedangkan MeliLang menyalin *nilainya* saat lambda dibuat. Lambda MeliLang
-hanya berisi satu ekspresi seperti `lambda` Python; untuk badan yang lebih panjang, definisikan
-fungsi bernama lalu pakai namanya sebagai nilai.
+memindahkan variabel, sedangkan MeliLang menyalin *nilainya* saat lambda dibuat. Lambda dengan
+`->` hanya berisi satu ekspresi seperti `lambda` Python; untuk badan yang lebih panjang, lihat
+bagian berikutnya.
+
+### Lambda berblok, lambda rekursif, `for_each`, `any`, `all`, `flat_map`, `zip_with`
+
+Lambda dengan beberapa pernyataan ditulis `function(parameter: tipe) returns tipe:` diikuti blok
+berindentasi, seperti `define function`. Di dalamnya boleh ada `var`, `when`, `repeat`, `match`, dan
+`return`; `return` hanya keluar dari lambda itu, dan `break`/`continue` hanya berlaku untuk
+perulangan di dalam lambda yang sama. Karena MeliLang berbasis indentasi, bentuk berblok hanya boleh
+menjadi **seluruh nilai** dari `let`, `var`, `set`, atau `return`; untuk memberikannya ke `map` dan
+kawan-kawan, simpan dulu di variabel. Bentuk `->` tetap boleh di mana saja.
+
+Tipe parameter dan `returns` boleh dihilangkan bila konteks (mis. `let f: Function[i32 -> i32] be
+function(n):`) sudah memberi tahu. Tanpa `returns` dan tanpa konteks, hasilnya `nothing`.
+
+Variabel luar yang ditangkap bersifat baca-saja di dalam lambda: `set x to ...` atau
+`append(xs, ...)` pada variabel dari luar adalah galat saat kompilasi (`CannotChangeCapturedVariable`),
+karena lambda hanya memegang salinan. Variabel yang dibuat di dalam lambda bebas diubah.
+
+Lambda boleh diberi nama, `function fact(n: i32) returns i32:`. Nama itu hanya terlihat di dalam
+badannya dan menunjuk ke lambda itu sendiri, jadi lambda bisa memanggil dirinya (batas kedalaman
+panggilan 1000 tetap berlaku). `show` mencetak `<lambda fact>`.
+
+Fungsi list baru (`x` boleh `List` atau `Array`):
+`for_each(x, f)` memanggil `f: Function[T -> nothing]` untuk tiap elemen (dipakai sebagai
+pernyataan); `any(x, syarat)` dan `all(x, syarat)` berhenti begitu jawabannya pasti (list kosong:
+`false` untuk `any`, `true` untuk `all`); `flat_map(x, f)` dengan `f: Function[T -> List[U]]`
+menggabungkan semua hasil menjadi satu `List[U]`; `zip_with(a, b, f)` memanggil `f` pada pasangan
+elemen sejajar dan menghasilkan `List[R]`, dengan galat saat jalan bila panjang kedua list berbeda.
+(`zip` yang menghasilkan pasangan menunggu tuple atau struct.)
+
+**MeliLang**
+```text
+let grade: Function[i32 -> String] be function(score):
+    when score is greater than 79:
+        return "A"
+    when score is greater than 59:
+        return "B"
+    return "C"
+
+show map([95, 70, 30], grade)                                  # ["A", "B", "C"]
+
+let factorial be function fact(n: i32) returns i32:
+    when n is less than 2:
+        return 1
+    return n * fact(n - 1)
+
+show factorial(5)                                              # 120
+
+define function say(n: i32):
+    show n
+
+let numbers: List[i32] be [1, 2, 3, 4]
+
+for_each(numbers, say)                                         # 1 2 3 4, satu per baris
+show any(numbers, function(n) -> n is greater than 3)          # true
+show all(numbers, function(n) -> n is greater than 3)          # false
+show flat_map(numbers, function(n) -> [n, n * 10])             # [1, 10, 2, 20, 3, 30, 4, 40]
+show zip_with(numbers, [10, 20, 30, 40], function(a, b) -> a + b)   # [11, 22, 33, 44]
+```
+
+**Python**
+```python
+# `lambda` Python hanya satu ekspresi; untuk banyak baris dipakai `def`
+def grade(score):
+    if score > 79: return "A"
+    if score > 59: return "B"
+    return "C"
+
+any(n > 3 for n in numbers)
+all(n > 3 for n in numbers)
+[y for n in numbers for y in (n, n * 10)]
+[a + b for a, b in zip(numbers, [10, 20, 30, 40])]
+```
+
+**JavaScript**
+```javascript
+const grade = (score) => {
+  if (score > 79) return "A";
+  if (score > 59) return "B";
+  return "C";
+};
+const fact = function f(n) { return n < 2 ? 1 : n * f(n - 1); };   // nama hanya terlihat di dalam
+
+numbers.forEach(say);
+numbers.some(n => n > 3);
+numbers.every(n => n > 3);
+numbers.flatMap(n => [n, n * 10]);
+numbers.map((a, i) => a + other[i]);
+```
+
+**Rust**
+```rust
+let grade = |score: i32| -> &str { if score > 79 { "A" } else if score > 59 { "B" } else { "C" } };
+// Closure Rust tidak bisa memanggil dirinya; biasanya dipakai fungsi bernama atau fn pointer.
+
+numbers.iter().for_each(|n| say(*n));
+numbers.iter().any(|n| *n > 3);
+numbers.iter().all(|n| *n > 3);
+numbers.iter().flat_map(|n| [*n, *n * 10]);
+numbers.iter().zip(other.iter()).map(|(a, b)| a + b);
+```
+
+**Go**
+```go
+// Go punya function literal dengan badan penuh, tetapi tidak ada any/all/flat_map bawaan.
+grade := func(score int) string { /* ... */ }
+var fact func(n int) int
+fact = func(n int) int { if n < 2 { return 1 }; return n * fact(n - 1) }
+slices.ContainsFunc(numbers, func(n int) bool { return n > 3 })   // semacam any
+```
+
+Dibanding bahasa lain, lambda MeliLang tidak bisa mengubah variabel luar (Python butuh `nonlocal`,
+JavaScript dan Go mengubahnya begitu saja, Rust meminjamnya sebagai `FnMut`). Aturan ini membuat
+hasil lambda hanya bergantung pada argumennya dan nilai yang disalinnya, bukan pada urutan
+pemanggilan.
 
 ### Pencocokan pola: `match`
 
@@ -1200,7 +1314,7 @@ eksternal, dan bentuknya baru dicek saat berjalan.
 - Literal string atau kurung kurawal di dalam `{...}` pada interpolasi (taruh dulu di variabel), dan perbandingan urutan string (`is less than`).
 - Operasi folder dan hapus file.
 - Pola bersarang atau pola literal di `match` (mis. `some(some(x))`, `case 0:`), `match` sebagai ekspresi, operator perambatan galat (`?`), tipe galat buatan sendiri (`Result[T, E]`), `map`, dan `and_then`.
-- Lambda dengan badan lebih dari satu ekspresi, lambda yang memanggil dirinya sendiri, `for_each`, `any`, `all`, `zip`, dan `flat_map`.
+- Lambda berblok sebagai argumen langsung (simpan dulu di variabel), `if` sebagai ekspresi, `zip` yang menghasilkan pasangan (menunggu tuple atau struct), serta `enumerate`, `take`, dan `drop`.
 - Konversi tipe eksplisit antara `i32` dan `f32`.
 - Struct dan modul bawaan. Baris `use ml` hanya mencatat nama modul.
 
@@ -1256,7 +1370,8 @@ CI (GitHub Actions) menjalankan ketiganya, lalu menjalankan semua program di `ex
 | 19 | `sort`, `reverse`, `sorted`, `reversed`, `extend`; `Array[List[T], N]` | selesai |
 | 20 | Fungsi sebagai nilai (`Function[A -> R]`), `sort_by`/`sort_with`, `sum`/`min`/`max`/`count`/`unique` untuk list | selesai |
 | 21 | Lambda (`function(n) -> ...`), closure (menangkap nilai), `map`, `filter`, `reduce`, `min_by`, `max_by`, fungsi tanpa hasil sebagai nilai | selesai |
-| 22 | 	Lambda berblok (`function(n) returns T:`), lambda bernama dan rekursif, variabel tangkapan baca-saja, `for_each`, `any`, `all`, `flat_map`, `zip_with` | tahap selanjutnya |
+| 22 | Lambda berblok (`function(n) returns T:`), lambda bernama dan rekursif, variabel tangkapan baca-saja, `for_each`, `any`, `all`, `flat_map`, `zip_with` | selesai |
+| 23 | `struct` (`define struct`, `Point(x: 1.0)`, `p.x`, `set p.x to`), tuple ((`i32, String`), `t.0`), `zip`, `enumerate`, `take`, `drop` | tahap selanjutnya |
 
 ## Lisensi
 

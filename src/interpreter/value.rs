@@ -11,8 +11,8 @@ pub enum Value {
     Range { start: i32, end: i32 },
     Array(Rc<Vec<Value>>), // Arrays behave like values: giving an array to another variable copies it. The copy is delayed until one of them changes (`Rc::make_mut`).
     Option(Option<Box<Value>>), // `Option[T]`: `some(x)` or `none()`.
-    Result(Result<Box<Value>, String>), // `Result[T]`: `ok(x), or `fail(message).
-    Function(String), // the name is enough to find the definition again.
+    Result(Result<Box<Value>, String>), // `Result[T]`: `ok(x)`, or `fail(message)`.
+    Function(String), // A named function used as a value. Functions are all defined at the top level, so the name is enough to find the definition again.
     Closure(Rc<Closure>), // A lambda together with the values of the variables it uses from around it.
     Unit, // The result of a function that returns nothing.
 }
@@ -63,8 +63,11 @@ impl fmt::Display for Value {
             Value::Option(Some(value)) => write!(f, "some({})", format_element(value)),
             Value::Option(None) => write!(f, "none"),
             Value::Result(Ok(value)) => write!(f, "ok({})", format_element(value)),
-             Value::Closure(_) => write!(f, "<lambda>"),
             Value::Result(Err(message)) => write!(f, "fail({message:?})"),
+            Value::Closure(closure) => match &closure.name {
+                Some(name) => write!(f, "<lambda {name}>"),
+                None => write!(f, "<lambda>"),
+            },
             Value::Function(name) => write!(f, "<function {name}>"),
             Value::Unit => Ok(()),
         }
@@ -76,5 +79,6 @@ impl fmt::Display for Value {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Closure {
     pub lambda: usize, // Identifies the lambda in the program (the address of its node); the global scope keeps the node itself, see `Scope::register_lambda`.
+    pub name: Option<String>, // `function fact(n) ...`: the name the body uses to call itself.
     pub captured: Vec<(String, Value)>,
 }

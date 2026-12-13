@@ -119,9 +119,14 @@ enum ValueFunction {
     Reduce,
     MinBy,
     MaxBy,
+    ForEach,
+    Any,
+    All,
+    FlatMap,
+    ZipWith,
 }
 
-const VALUE_FUNCTIONS: [(&str, ValueFunction); 46] = [
+const VALUE_FUNCTIONS: [(&str, ValueFunction); 51] = [
     ("some", ValueFunction::Present),
     ("none", ValueFunction::Absent),
     ("ok", ValueFunction::Success),
@@ -168,6 +173,11 @@ const VALUE_FUNCTIONS: [(&str, ValueFunction); 46] = [
     ("reduce", ValueFunction::Reduce),
     ("min_by", ValueFunction::MinBy),
     ("max_by", ValueFunction::MaxBy),
+    ("for_each", ValueFunction::ForEach),
+    ("any", ValueFunction::Any),
+    ("all", ValueFunction::All),
+    ("flat_map", ValueFunction::FlatMap),
+    ("zip_with", ValueFunction::ZipWith),
 ];
 
 impl ValueFunction {
@@ -1516,7 +1526,10 @@ impl Checker {
                 self.check_ordering_function(function, call)
             }
             Min | Max | Count | Unique => self.check_statistics(function, call),
-            Map | Filter | Reduce | MinBy | MaxBy => self.check_higher_order(function, call),
+            Map | Filter | Reduce | MinBy | MaxBy | ForEach | Any | All | FlatMap => {
+                self.check_higher_order(function, call)
+            }
+            ZipWith => self.check_zip_with(call),
             Sort | Reverse | Sorted | Reversed | Extend => {
                 self.check_sequence_operation(function, call)
             }
@@ -1577,19 +1590,54 @@ impl Checker {
             .map(|(_, result)| result.clone())
             .filter(|result| !result.is_error() && *result != Type::Unit);
 
+        // The result of a block body: the `returns` type, else what the context asks for, else nothing.
+        let declared = match &node.return_type {
+            Some(annotation) => self.resolve_type(annotation),
+            None => wanted.clone().unwrap_or(Type::Unit),
+        };
+
         let mut body = Type::Error;
 
         self.in_scope(false, |this| {
-            for (parameter, ty) in node.parameters.iter().zip(&parameters) {
-                this.declare(&parameter.name.name, Entry::Value(ty.clone()));
+            // The name of the lambda is visible inside its own body.
+            if let Some(name) = &node.name {
+                let known = match &node.body {
+                    LambdaBody::Block(_) => declared.clone(),
+                    LambdaBody::Expression(_) => wanted.clone().unwrap_or(Type::Error),
+                };
+
+                this.declare(
+                    &name.name,
+                    Entry::Function {
+                        params: parameters.clone(),
+                        ret: known,
+                    },
+                );
             }
 
-            body = match &wanted {
-                Some(result) => this.check_against(&node.body, result),
-                // A call to a function that returns nothing is a fine body: the lambda
-                // then returns nothing too.
-                None => this.check_expression(&node.body),
-            };
+            this.in_scope(false, |this| {
+                for (parameter, ty) in node.parameters.iter().zip(&parameters) {
+                    this.declare(&parameter.name.name, Entry::Value(ty.clone()));
+                }
+
+                match &node.body {
+                    LambdaBody::Expression(expression) => {
+                        body = match &wanted {
+                            Some(result) => this.check_against(expression, result),
+                            // A call to a function that returns nothing is a fine body: the
+                            // lambda then returns nothing too.
+                            None => this.check_expression(expression),
+                        };
+                    }
+                    LambdaBody::Block(block) => {
+                        let outer_return = this.return_type.replace(declared.clone());
+
+                        this.check_statements(&block.statements);
+                        this.return_type = outer_return;
+                        body = declared.clone();
+                    }
+                }
+            });
         });
 
         Type::Function(parameters, Box::new(body))
@@ -1726,6 +1774,8 @@ impl Checker {
 
                 return match function {
                     MinBy | MaxBy => Type::Option(Box::new(Type::Error)),
+                    ForEach => Type::Unit,
+                    Any | All => Type::Bool,
                     _ => Type::Error,
                 };
             }
@@ -1785,15 +1835,21 @@ impl Checker {
 
                 Type::Option(Box::new(element))
             }
-            Filter => {
-                let expected = Type::Function(vec![element.clone()], Box::new(Type::Bool));
+            Filter | Any | All | ForEach => {
+                let (name, result) = match function {
+                    Filter => ("filter", Type::Bool),
+                    Any => ("any", Type::Bool),
+                    All => ("all", Type::Bool),
+                    _ => ("for_each", Type::Unit),
+                };
+                let expected = Type::Function(vec![element.clone()], Box::new(result));
                 let argument = &call.arguments[1];
                 let given = self.check_against(argument, &expected);
 
                 if !expected.matches(&given) {
                     self.error(
                         SemanticErrorKind::ArgumentTypeMismatch {
-                            function: "filter".to_string(),
+                            function: name.to_string(),
                             position: 2,
                             expected,
                             found: given,
@@ -1802,7 +1858,46 @@ impl Checker {
                     );
                 }
 
-                Type::List(Box::new(element))
+                match function {
+                    Filter => Type::List(Box::new(element)),
+                    ForEach => Type::Unit,
+                    _ => Type::Bool,
+                }
+            }
+            FlatMap => {
+                let wanted = Type::Function(vec![element.clone()], Box::new(Type::Error));
+                let argument = &call.arguments[1];
+                let given = self.check_against(argument, &wanted);
+                let complaint = SemanticErrorKind::InvalidFlatMapFunction {
+                    element: element.clone(),
+                    found: given.clone(),
+                };
+
+                let Type::Function(parameters, result) = &given else {
+                    if !given.is_error() {
+                        self.error(complaint, argument.span());
+                    }
+
+                    return Type::Error;
+                };
+
+                if parameters.len() != 1 || !element.matches(&parameters[0]) {
+                    self.error(complaint, argument.span());
+
+                    return Type::Error;
+                }
+
+                match &**result {
+                    Type::List(_) => (**result).clone(),
+                    // `[n, n * n]` is an Array until something asks for a List.
+                    Type::Array(part, _) => Type::List(part.clone()),
+                    Type::Error => Type::List(Box::new(Type::Error)),
+                    _ => {
+                        self.error(complaint, argument.span());
+
+                        Type::Error
+                    }
+                }
             }
             _ => {
                 // reduce(items, start, combine): `combine` takes the running value and an item.
@@ -1827,6 +1922,61 @@ impl Checker {
                 start
             }
         }
+    }
+
+    // `zip_with(a, b, f)`: `f` takes one item of each list.
+    fn check_zip_with(&mut self, call: &FunctionCall) -> Type {
+        let mut elements = Vec::new();
+
+        for argument in &call.arguments[..2] {
+            let found = self.value_type(argument);
+
+            match &found {
+                Type::List(element) | Type::Array(element, _) => elements.push((**element).clone()),
+                other => {
+                    if !other.is_error() {
+                        self.error(
+                            SemanticErrorKind::ExpectedKind {
+                                needs: "a List or an Array",
+                                found: other.clone(),
+                            },
+                            argument.span(),
+                        );
+                    }
+
+                    elements.push(Type::Error);
+                }
+            }
+        }
+
+        let wanted = Type::Function(elements.clone(), Box::new(Type::Error));
+        let argument = &call.arguments[2];
+        let given = self.check_against(argument, &wanted);
+        let complaint = SemanticErrorKind::InvalidZipFunction {
+            first: elements[0].clone(),
+            second: elements[1].clone(),
+            found: given.clone(),
+        };
+
+        let Type::Function(parameters, result) = &given else {
+            if !given.is_error() {
+                self.error(complaint, argument.span());
+            }
+
+            return Type::List(Box::new(Type::Error));
+        };
+
+        let fits = parameters.len() == 2
+            && elements[0].matches(&parameters[0])
+            && elements[1].matches(&parameters[1]);
+
+        if !fits {
+            self.error(complaint, argument.span());
+
+            return Type::List(Box::new(Type::Error));
+        }
+
+        Type::List(result.clone())
     }
 
     // `min`, `max`, `count` and `unique`.
@@ -2402,8 +2552,7 @@ impl Checker {
     }
 }
 
-// What `t[i]` gives for a tensor of this shape: an f32 for a vector, otherwise
-// a tensor with the first dimension removed.
+// What `t[i]` gives for a tensor of this shape: an f32 for a vector, otherwise a tensor with the first dimension removed.
 fn tensor_row(shape: &[usize]) -> Type {
     if shape.len() == 1 {
         Type::F32

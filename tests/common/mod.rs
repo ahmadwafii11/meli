@@ -62,7 +62,20 @@ pub fn expr(e: &Expression) -> String {
                 })
                 .collect();
 
-            format!("(lambda ({}) {})", parameters.join(" "), expr(&l.body))
+            let name = match &l.name {
+                Some(name) => format!(" {}", name.name),
+                None => String::new(),
+            };
+            let returns = match &l.return_type {
+                Some(annotation) => format!(" -> {}", ty(annotation)),
+                None => String::new(),
+            };
+            let body = match &l.body {
+                LambdaBody::Expression(body) => expr(body),
+                LambdaBody::Block(body) => block(body),
+            };
+
+            format!("(lambda{name} ({}){returns} {body})", parameters.join(" "))
         }
         Expression::Interpolated(i) => {
             let mut s = String::from("(interp");

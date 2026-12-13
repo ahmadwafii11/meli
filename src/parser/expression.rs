@@ -231,11 +231,33 @@ impl Parser {
         Ok(items)
     }
 
-    // `function` `(` [ name [ `:` type ] { `,` name [ `:` type ] } ] `)` `->` expression
-    fn parse_lambda(&mut self) -> Result<Expression, ParseError> {
+    // The value of `let`, `var`, `set` and `return`. 
+    // A lambda with a block body is allowed here only; it ends with its own dedent, so the second part is true when no newline is left to expect.
+    pub(super) fn parse_statement_value(&mut self) -> Result<(Expression, bool), ParseError> {
+        if self.check(TokenKind::Function) {
+            let lambda = self.parse_lambda(true)?;
+            let block = matches!(
+                &lambda,
+                Expression::Lambda(node) if matches!(node.body, LambdaBody::Block(_))
+            );
+
+            return Ok((lambda, block));
+        }
+
+        Ok((self.parse_expression()?, false))
+    }
+
+    // `function` [ name ] `(` [ name [ `:` type ] { `,` name [ `:` type ] } ] `)` then either `->` expression, or [ `returns` type ] and an indented block.
+    pub(super) fn parse_lambda(&mut self, allow_block: bool) -> Result<Expression, ParseError> {
         let start = self.start_position();
 
         self.advance(); // function
+
+        let name = if self.check(TokenKind::Identifier) {
+            Some(self.parse_identifier("a function name")?)
+        } else {
+            None
+        };
 
         if !self.eat(TokenKind::LeftParen) {
             return Err(self.error_here(ParseErrorKind::InvalidFunctionDeclaration {
@@ -256,9 +278,31 @@ impl Parser {
 
         self.expect_closing(TokenKind::RightParen, ")")?;
 
+        if self.check(TokenKind::Returns) || self.check(TokenKind::Colon) {
+            if !allow_block {
+                return Err(self.error_here(ParseErrorKind::BlockLambdaNotAllowedHere));
+            }
+
+            let return_type = if self.eat(TokenKind::Returns) {
+                Some(self.parse_type()?)
+            } else {
+                None
+            };
+
+            let block = self.parse_block()?;
+
+            return Ok(Expression::Lambda(Box::new(LambdaExpression {
+                name,
+                parameters,
+                return_type,
+                body: LambdaBody::Block(block),
+                span: self.span_from(start),
+            })));
+        }
+
         if !self.eat(TokenKind::Arrow) {
             return Err(self.error_here(ParseErrorKind::InvalidFunctionDeclaration {
-                expected: "`->` and an expression after the parameters",
+                expected: "`->` and an expression, or `:` and a block, after the parameters",
                 found: self.found(),
             }));
         }
@@ -266,8 +310,10 @@ impl Parser {
         let body = Box::new(self.parse_expression()?);
 
         Ok(Expression::Lambda(Box::new(LambdaExpression {
+            name,
             parameters,
-            body,
+            return_type: None,
+            body: LambdaBody::Expression(body),
             span: self.span_from(start),
         })))
     }
@@ -305,7 +351,7 @@ impl Parser {
 
                 self.parse_format_string(&token)
             }
-            TokenKind::Function => self.parse_lambda(),
+            TokenKind::Function => self.parse_lambda(false),
             TokenKind::Identifier => {
                 let token = self.advance();
 

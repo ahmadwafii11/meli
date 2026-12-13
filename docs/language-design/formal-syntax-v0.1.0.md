@@ -867,15 +867,23 @@ primary_expression =
     | lambda_expression ;
 
 lambda_expression =
-    Function, LeftParen,
+    Function, [ Identifier ], LeftParen,
     [ lambda_parameter, { Comma, lambda_parameter } ],
     RightParen, Arrow, expression ;
+
+(* Hanya sebagai seluruh nilai dari let, var, set, atau return (Tahap 22). *)
+block_lambda =
+    Function, [ Identifier ], LeftParen,
+    [ lambda_parameter, { Comma, lambda_parameter } ],
+    RightParen, [ Returns, type_expression ], block ;
 
 lambda_parameter =
     Identifier, [ Colon, type_expression ] ;
 ```
 
-Badan lambda adalah satu `expression` dan membentang sejauh mungkin ke kanan (ia berhenti di koma, `)`, `]`, atau akhir baris). Di dalam tipe fungsi, `nothing` boleh menjadi tipe hasil: `Function[i32 -> nothing]`.
+Badan lambda adalah satu `expression` dan membentang sejauh mungkin ke kanan (ia berhenti di koma, `)`, `]`, atau akhir baris). `Identifier` sesudah `function` adalah nama lambda: ia terlihat hanya di dalam badannya dan menunjuk ke lambda itu sendiri (rekursi).
+
+`block_lambda` berbadan blok berindentasi seperti `define function`, dengan `returns` opsional. Karena sintaks berbasis indentasi, `block_lambda` hanya boleh menjadi seluruh nilai pada `let`, `var`, `set`, atau `return` (ia menutup dirinya dengan `Dedent`, jadi tidak diikuti `Newline`). Di tempat lain, mis. sebagai argumen, parser melaporkan `BlockLambdaNotAllowedHere`. Di dalam tipe fungsi, `nothing` boleh menjadi tipe hasil: `Function[i32 -> nothing]`.
 
 ### 5.11. Grouping Expression
 

@@ -61,10 +61,12 @@ impl Parser {
 
         self.expect(TokenKind::Be, "`be`")?;
 
-        let value = self.parse_expression()?;
+        let (value, block) = self.parse_statement_value()?;
         let span = self.span_from(start);
 
-        self.expect_newline()?;
+        if !block {
+            self.expect_newline()?;
+        }
 
         Ok(Statement::VariableDeclaration(VariableDeclaration {
             mutable,
@@ -113,10 +115,12 @@ impl Parser {
 
         self.expect(TokenKind::To, "`to`")?;
 
-        let value = self.parse_expression()?;
+        let (value, block) = self.parse_statement_value()?;
         let span = self.span_from(start);
 
-        self.expect_newline()?;
+        if !block {
+            self.expect_newline()?;
+        }
 
         Ok(Statement::Assignment(Assignment {
             target,
@@ -187,14 +191,20 @@ impl Parser {
 
         self.advance(); // return
 
-        let value = match self.peek_kind() {
-            TokenKind::Newline | TokenKind::Eof | TokenKind::Dedent => None,
-            _ => Some(self.parse_expression()?),
+        let (value, block) = match self.peek_kind() {
+            TokenKind::Newline | TokenKind::Eof | TokenKind::Dedent => (None, false),
+            _ => {
+                let (value, block) = self.parse_statement_value()?;
+
+                (Some(value), block)
+            }
         };
 
         let span = self.span_from(start);
 
-        self.expect_newline()?;
+        if !block {
+            self.expect_newline()?;
+        }
 
         Ok(Statement::Return(ReturnStatement { value, span }))
     }
@@ -334,7 +344,7 @@ impl Parser {
         })
     }
 
-     // match expression ":" Newline Indent case { case } Dedent
+    // match expression ":" Newline Indent case { case } Dedent
     fn parse_match(&mut self) -> Result<Statement, ParseError> {
         let start = self.start_position();
         let errors_before = self.errors.len();
@@ -501,7 +511,7 @@ impl Parser {
     }
 
     // ":" Newline Indent statement { statement } Dedent
-    fn parse_block(&mut self) -> Result<Block, ParseError> {
+    pub(super) fn parse_block(&mut self) -> Result<Block, ParseError> {
         self.expect_colon()?;
 
         if !self.eat(TokenKind::Newline) {
