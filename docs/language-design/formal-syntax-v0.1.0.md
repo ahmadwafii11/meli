@@ -357,16 +357,25 @@ case_clause =
     Case, pattern, Colon, block ;
 
 pattern =
-      Identifier "some" , LeftParen, binding, RightParen
+      Identifier "_"
     | Identifier "none"
-    | Identifier "ok"   , LeftParen, binding, RightParen
-    | Identifier "fail" , LeftParen, binding, RightParen
-    | Identifier "_" ;
+    | Identifier "some" , LeftParen, inner_pattern, RightParen
+    | Identifier "ok"   , LeftParen, inner_pattern, RightParen
+    | Identifier "fail" , LeftParen, inner_pattern, RightParen
+    | LeftParen, inner_pattern, Comma, inner_pattern, { Comma, inner_pattern }, RightParen
+    | Identifier, LeftParen, field_pattern, { Comma, field_pattern }, RightParen ;
 
-binding = Identifier ;   (* "_" berarti tidak mengikat nama *)
+inner_pattern = pattern | Identifier ;   (* nama telanjang hanya di dalam pola lain; ia mengikat nilai *)
+
+field_pattern = Identifier, Colon, inner_pattern ;
+
+destructuring =
+    ( Let | Var ), pattern, Be, expression, Newline ;   (* pola tuple atau struct, tanpa anotasi tipe *)
+
+for_target = Identifier | pattern ;   (* pola tuple atau struct di `repeat for each` *)
 ```
 
-`some`, `none`, `ok`, `fail`, dan `_` dikenali sebagai Identifier di posisi pola, bukan keyword baru. `Case` di luar `match` adalah `InvalidConditionalStructure`; pola lain adalah `InvalidPattern`; `match` tanpa `case` adalah `EmptyMatch`.
+`some`, `none`, `ok`, `fail`, dan `_` dikenali sebagai Identifier di posisi pola, bukan keyword baru. `Case` di luar `match` adalah `InvalidConditionalStructure`; nama telanjang atau token lain di posisi pola adalah `InvalidPattern`; tuple dengan satu bagian adalah `TupleNeedsTwoElements`; pola literal tidak ada; `match` tanpa `case` adalah `EmptyMatch`.
 
 ### 4.7. Conditional Statement
 

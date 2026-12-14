@@ -170,8 +170,10 @@ Semua argumennya `String`; tipe lain adalah `ArgumentTypeMismatch`. Jumlah argum
 
 ### 7.1.1e. match
 
-- Nilai yang dicocokkan harus `Option[T]` atau `Result[T]` (`NotMatchable` untuk tipe lain). Pola `some`/`none` hanya untuk Option, `ok`/`fail` hanya untuk Result (`PatternTypeMismatch`); `_` cocok dengan keduanya.
+- Nilai yang dicocokkan harus `Option[T]`, `Result[T]`, tuple, atau struct (`NotMatchable` untuk tipe lain). Pola `some`/`none` hanya untuk Option, `ok`/`fail` hanya untuk Result (`PatternTypeMismatch`); pola tuple butuh tuple dengan jumlah bagian sama (`PatternArityMismatch`); pola struct butuh struct bernama sama (`StructPatternMismatch`), field harus ada (`UnknownField`) dan tidak berulang (`DuplicateFieldValue`); `_` dan nama cocok dengan apa saja. Pola bersarang diperiksa terhadap tipe bagiannya. Satu nama tidak boleh muncul dua kali dalam satu pola (`DuplicatePatternBinding`, di resolver); nama pola struct harus struct (`NotAStruct`).
 - Binding bertipe isi untuk `some(x)`/`ok(x)` dan `String` untuk `fail(x)`. Binding tidak dapat diubah dan hanya dikenal di dalam `case`-nya; ia boleh menutupi nama luar. Nama binding berbagi scope dengan badan `case`, jadi `let` dengan nama yang sama di badan itu adalah `AlreadyDeclared`. `_` tidak mendeklarasikan apa pun.
+- Kelengkapan dihitung dengan algoritma kegunaan (usefulness, gaya Maranget) atas pola bersarang: `case (some(a), c)` bersama `case (none, c)` sudah lengkap. Untuk tuple dan struct, pesan kekurangannya meminta `case _:`. `UnreachableCase` juga berlaku untuk `case` yang sudah tercakup seluruhnya oleh `case` sebelumnya. Kelengkapan tidak dinilai bila tipe nilai mengandung `Type::Error`.
+- Penguraian (`let (a, b) be v`, `var ...`) dan pola di `repeat for each` harus selalu cocok (`RefutablePattern`); bindingnya `let` atau `var` biasa. Pada `repeat for each`, bindingnya hanya ada di badan loop.
 - Kelengkapan: semua kemungkinan harus tercakup atau ditutup dengan `case _:` (`NonExhaustiveMatch`, pesannya menyebut `case` yang kurang). `case` yang diulang, `case` setelah `case _:`, dan `case _:` yang tidak punya sisa untuk dicakup adalah `UnreachableCase`. Bila tipe nilai tidak diketahui (`Type::Error`), kelengkapan tidak diperiksa.
 - `return`, `break`, dan `continue` mengikuti aturan biasa di dalam `case`.
 
@@ -276,7 +278,7 @@ List (Tahap 18-20): `MutationTargetNotVariable`, `MutateImmutable`, `NotComparab
 
 Option dan Result: `ExpectedKind`, `NeedsKnownType`, `PopTargetNotVariable`, `PopFromImmutable`.
 
-Match: `NotMatchable`, `PatternTypeMismatch`, `NonExhaustiveMatch`, `UnreachableCase`.
+Match dan pola: `NotMatchable`, `PatternTypeMismatch`, `PatternArityMismatch`, `StructPatternMismatch`, `DuplicatePatternBinding`, `RefutablePattern`, `NonExhaustiveMatch`, `UnreachableCase`.
 
 Array: `InvalidTypeArguments`, `InvalidArrayLength`, `EmptyArrayLiteral`, `InvalidElementType`, `NotIndexable`, `IndexNotInteger`, `ConstantIndexOutOfBounds`, `ExpectedArray`.
 

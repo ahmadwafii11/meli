@@ -18,6 +18,7 @@ pub enum Statement {
     StructDefinition(StructDefinition),
     Conditional(Conditional),
     Match(MatchStatement),
+    Destructuring(Destructuring),
     ForLoop(ForLoop),
     WhileLoop(WhileLoop),
     Return(ReturnStatement),
@@ -38,6 +39,7 @@ impl Statement {
             Statement::StructDefinition(node) => node.span,
             Statement::Conditional(node) => node.span,
             Statement::Match(node) => node.span,
+            Statement::Destructuring(node) => node.span,
             Statement::ForLoop(node) => node.span,
             Statement::WhileLoop(node) => node.span,
             Statement::Return(node) => node.span,
@@ -158,19 +160,75 @@ pub struct Pattern {
     pub span: Span,
 }
 
-// A name in a pattern is `None` when it was written as `_`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum PatternKind {
-    Some(Option<Identifier>),
-    None,
-    Ok(Option<Identifier>),
-    Fail(Option<Identifier>),
-    Wildcard,
+    Wildcard, // `_`: matches anything and binds nothing.
+    Binding(Identifier), // `name`: matches anything and binds it. Only inside another pattern.
+    None, // `none`
+    Some(Box<Pattern>), // `some(p)`, `ok(p)` and `fail(p)`
+    Ok(Box<Pattern>),
+    Fail(Box<Pattern>),
+    Tuple(Vec<Pattern>), // `(p, q)`: two or more patterns, by position.
+    Struct { name: Identifier, fields: Vec<FieldPattern> }, // `Point(x: p, y: q)`: fields left out match anything.
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct FieldPattern {
+    pub name: Identifier,
+    pub pattern: Pattern,
+    pub span: Span,
+}
+
+impl Pattern {
+    // The names this pattern binds, from left to right.
+    pub fn bindings(&self) -> Vec<&Identifier> {
+        let mut found = Vec::new();
+
+        self.collect_bindings(&mut found);
+
+        found
+    }
+
+    fn collect_bindings<'p>(&'p self, found: &mut Vec<&'p Identifier>) {
+        match &self.kind {
+            PatternKind::Wildcard | PatternKind::None => {}
+            PatternKind::Binding(name) => found.push(name),
+            PatternKind::Some(inner) | PatternKind::Ok(inner) | PatternKind::Fail(inner) => {
+                inner.collect_bindings(found)
+            }
+            PatternKind::Tuple(items) => {
+                for item in items {
+                    item.collect_bindings(found);
+                }
+            }
+            PatternKind::Struct { fields, .. } => {
+                for field in fields {
+                    field.pattern.collect_bindings(found);
+                }
+            }
+        }
+    }
+}
+
+// `let (a, b) be pair` and `var Point(x: a, y: b) be p`: a pattern that always matches.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Destructuring {
+    pub mutable: bool,
+    pub pattern: Pattern,
+    pub value: Expression,
+    pub span: Span,
+}
+
+// What `repeat for each` gives each item to: one name, or a pattern that always matches.
+#[derive(Debug, Clone, PartialEq)]
+pub enum LoopTarget {
+    Variable(Identifier),
+    Pattern(Pattern),
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ForLoop {
-    pub variable: Identifier,
+    pub target: LoopTarget,
     pub iterable: Expression,
     pub body: Block,
     pub span: Span,

@@ -187,9 +187,10 @@ fn test_bad_patterns() {
         );
     }
 
+    // `foo(y)` reads as a struct pattern, which needs `field: pattern`.
     assert!(matches!(
         err_kind("match x:\n    case foo(y):\n        show 1\n"),
-        ParseErrorKind::InvalidPattern { .. }
+        ParseErrorKind::UnexpectedToken { .. }
     ));
 }
 

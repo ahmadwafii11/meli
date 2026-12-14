@@ -183,6 +183,7 @@ Operan dan argumen fungsi dievaluasi dari kiri ke kanan. Nilai sebuah deklarasi 
 
 ### 5.8e. match
 
+- Pola bersarang dicocokkan dari kiri ke kanan; pola struct mencari field menurut nama, pola tuple menurut posisi, dan nama mengikat salinan bagiannya. `let (a, b) be v`, `var ...`, dan `repeat for each (i, x) in ...` memakai pencocokan yang sama (selalu berhasil karena checker menolak pola yang bisa gagal); nama dideklarasikan di scope saat ini (atau scope iterasi).
 - Nilai yang dicocokkan dievaluasi sekali. `case` diperiksa dari atas; yang pertama cocok dijalankan dalam scope baru berisi binding (nilai disalin, semantik nilai), lalu `match` selesai. `Flow` dari badan (`Return`, `Break`, `Continue`) diteruskan.
 - Pemeriksa kelengkapan menjamin ada `case` yang cocok; bila tidak, interpreter melaporkan error internal.
 

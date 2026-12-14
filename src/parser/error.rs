@@ -22,6 +22,8 @@ pub enum ParseErrorKind {
     InvalidConditionalStructure { reason: &'static str },
     InvalidPattern { found: String },  // A `case` pattern that is not `some(x)`, `none`, `ok(x)`, `fail(x)` or `_`.
     EmptyMatch, // A `match` with no `case`.
+    // MissingThen { found: String }, // `when c a otherwise b`: the condition of a `when` expression is not followed by `then`.
+    // MissingOtherwise { found: String }, // `when c then a otherwise b`: the last `otherwise` is not followed by a block.
     MixedFieldArguments, // `Point(x: 1, 2)`: some arguments have a name and some do not.
     TupleNeedsTwoElements, // `(x,)` or `()`: a tuple has at least two elements.
     InvalidFieldName { found: String }, // `p.` followed by something other than a field name or a position.
@@ -140,6 +142,8 @@ impl fmt::Display for ParseErrorKind {
             ParseErrorKind::Lexical(error) => write!(f, "{error}"),
             ParseErrorKind::UnexpectedToken { found, expected } => write!(f, "expected {expected}, found {found}"),
             ParseErrorKind::UnexpectedIndent => write!(f, "unexpected indentation"),
+            //ParseErrorKind::MissingThen { found } =>  write!(f, "expected `then` after the condition, found {found}"),
+            // ParseErrorKind::MissingOtherwise { found } => write!(f, "a `when` expression needs `otherwise` and a value for when the condition is false, found {found}"),
             ParseErrorKind::MissingExpression { found } => write!(f, "expected an expression, found {found}"),
             ParseErrorKind::MissingColon { found } => write!(f, "expected `:`, found {found}"),
             ParseErrorKind::MissingBlock { found } => write!(f, "expected an indented block on the next line, found {found}"),

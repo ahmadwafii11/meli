@@ -196,8 +196,21 @@ impl<'o> Interpreter<'o> {
 
                 scope.declare(&node.name.name, Binding::Value(value));
             }
+            Statement::Destructuring(node) => {
+                let value = self.eval(&node.value, scope)?;
+                let mut bound = Vec::new();
+
+                if !bind_pattern(&node.pattern, &value, &mut bound) {
+                    return Err(internal("the pattern does not fit the value", node.span));
+                }
+
+                for (name, item) in bound {
+                    scope.declare(&name, Binding::Value(item));
+                }
+            }
             Statement::Assignment(node) => self.exec_assignment(node, scope)?,
-            Statement::FunctionDefinition(_) | Statement::StructDefinition(_) => {} // Declared when the enclosing block started.
+            // Declared when the enclosing block started.
+            Statement::FunctionDefinition(_) | Statement::StructDefinition(_) => {}
             Statement::Conditional(node) => {
                 for branch in &node.branches {
                     if self.eval_bool(&branch.condition, scope)? {
@@ -217,13 +230,16 @@ impl<'o> Interpreter<'o> {
                 let value = self.eval(&node.scrutinee, scope)?;
 
                 for case in &node.cases {
-                    let Some(binding) = match_pattern(&case.pattern.kind, &value) else {
+                    let mut bound = Vec::new();
+
+                    if !bind_pattern(&case.pattern, &value, &mut bound) {
                         continue;
-                    };
+                    }
+
                     let inner = Scope::new(Some(scope.clone()));
 
-                    if let (Some(name), Some(bound)) = (pattern_name(&case.pattern.kind), binding) {
-                        inner.declare(name, Binding::Value(bound));
+                    for (name, item) in bound {
+                        inner.declare(&name, Binding::Value(item));
                     }
 
                     return self.exec_block(&case.body.statements, &inner);
@@ -319,7 +335,20 @@ impl<'o> Interpreter<'o> {
     ) -> Result<Flow> {
         let inner = Scope::new(Some(scope.clone()));
 
-        inner.declare(&node.variable.name, Binding::Value(item));
+        match &node.target {
+            LoopTarget::Variable(name) => inner.declare(&name.name, Binding::Value(item)),
+            LoopTarget::Pattern(pattern) => {
+                let mut bound = Vec::new();
+
+                if !bind_pattern(pattern, &item, &mut bound) {
+                    return Err(internal("the pattern does not fit the item", node.span));
+                }
+
+                for (name, part) in bound {
+                    inner.declare(&name, Binding::Value(part));
+                }
+            }
+        }
 
         self.exec_block(&node.body.statements, &inner)
     }
@@ -2167,27 +2196,38 @@ fn integer_operation(operator: BinaryOperator, a: i32, b: i32, span: Span) -> Re
 }
 
 // Whether `value` fits the pattern. 
-// The inner Option holds the value to bind, if any.
-fn match_pattern(kind: &PatternKind, value: &Value) -> Option<Option<Value>> {
-    match (kind, value) {
-        (PatternKind::Wildcard, _) => Some(None),
-        (PatternKind::Some(_), Value::Option(Some(inner))) => Some(Some((**inner).clone())),
-        (PatternKind::None, Value::Option(None)) => Some(None),
-        (PatternKind::Ok(_), Value::Result(Ok(inner))) => Some(Some((**inner).clone())),
-        (PatternKind::Fail(_), Value::Result(Err(message))) => {
-            Some(Some(Value::String(message.clone())))
-        }
-        _ => None,
-    }
-}
+// The names the pattern binds are pushed on `bound`, from left to right.
+fn bind_pattern(pattern: &Pattern, value: &Value, bound: &mut Vec<(String, Value)>) -> bool {
+    match (&pattern.kind, value) {
+        (PatternKind::Wildcard, _) => true,
+        (PatternKind::Binding(name), _) => {
+            bound.push((name.name.clone(), value.clone()));
 
-// The name a pattern binds, unless it was written as `_` or has none.
-fn pattern_name(kind: &PatternKind) -> Option<&str> {
-    match kind {
-        PatternKind::Some(name) | PatternKind::Ok(name) | PatternKind::Fail(name) => {
-            name.as_ref().map(|identifier| identifier.name.as_str())
+            true
         }
-        PatternKind::None | PatternKind::Wildcard => None,
+        (PatternKind::None, Value::Option(None)) => true,
+        (PatternKind::Some(inner), Value::Option(Some(item)))
+        | (PatternKind::Ok(inner), Value::Result(Ok(item))) => bind_pattern(inner, item, bound),
+        (PatternKind::Fail(inner), Value::Result(Err(message))) => {
+            bind_pattern(inner, &Value::String(message.clone()), bound)
+        }
+        (PatternKind::Tuple(patterns), Value::Tuple(items)) => {
+            patterns.len() == items.len()
+                && patterns
+                    .iter()
+                    .zip(items.iter())
+                    .all(|(pattern, item)| bind_pattern(pattern, item, bound))
+        }
+        (PatternKind::Struct { name, fields }, Value::Struct(item)) => {
+            item.name == name.name
+                && fields.iter().all(|field| {
+                    item.fields
+                        .iter()
+                        .find(|(known, _)| *known == field.name.name)
+                        .is_some_and(|(_, part)| bind_pattern(&field.pattern, part, bound))
+                })
+        }
+        _ => false,
     }
 }
 
@@ -2304,6 +2344,7 @@ fn collect_block_names(statements: &[Statement], names: &mut Vec<String>) {
         match statement {
             Statement::VariableDeclaration(node) => collect_names(&node.value, names),
             Statement::ConstantDeclaration(node) => collect_names(&node.value, names),
+            Statement::Destructuring(node) => collect_names(&node.value, names),
             Statement::Assignment(node) => {
                 for step in &node.path {
                     if let Accessor::Index(index) = step {

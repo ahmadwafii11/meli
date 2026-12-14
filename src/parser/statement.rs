@@ -53,6 +53,26 @@ impl Parser {
     fn parse_variable_declaration(&mut self) -> Result<Statement, ParseError> {
         let start = self.start_position();
         let mutable = self.advance().kind == TokenKind::Var;
+
+        // `let (a, b) be pair` and `let Point(x: a) be p`
+        if self.at_destructuring_pattern() {
+            let pattern = self.parse_pattern(false)?;
+
+            self.expect(TokenKind::Be, "`be`")?;
+
+            let value = self.parse_expression()?;
+            let span = self.span_from(start);
+
+            self.expect_newline()?;
+
+            return Ok(Statement::Destructuring(Destructuring {
+                mutable,
+                pattern,
+                value,
+                span,
+            }));
+        }
+
         let name = self.parse_identifier("a variable name")?;
 
         let type_annotation = if self.eat(TokenKind::Colon) {
@@ -496,7 +516,7 @@ impl Parser {
             return Err(self.unexpected("`case`"));
         }
 
-        let pattern = self.parse_pattern()?;
+        let pattern = self.parse_pattern(false)?;
         let body = self.parse_block()?;
 
         Ok(MatchCase {
@@ -506,35 +526,103 @@ impl Parser {
         })
     }
 
-    // some(name) | ok(name) | fail(name) | none | _
-    fn parse_pattern(&mut self) -> Result<Pattern, ParseError> {
+    // pattern =
+    //     "_" | "none" | name (only inside another pattern)
+    //   | ( "some" | "ok" | "fail" ) "(" pattern ")"
+    //   | "(" pattern "," pattern { "," pattern } ")"
+    //   | Name "(" field ":" pattern { "," field ":" pattern } ")"
+    pub(super) fn parse_pattern(&mut self, inside: bool) -> Result<Pattern, ParseError> {
         let start = self.start_position();
 
+        if self.check(TokenKind::LeftParen) {
+            self.advance();
+
+            let mut items = vec![self.parse_pattern(true)?];
+
+            while self.eat(TokenKind::Comma) {
+                items.push(self.parse_pattern(true)?);
+            }
+
+            self.expect_closing(TokenKind::RightParen, ")")?;
+
+            if items.len() < 2 {
+                return Err(self.error_here(ParseErrorKind::TupleNeedsTwoElements));
+            }
+
+            return Ok(Pattern {
+                kind: PatternKind::Tuple(items),
+                span: self.span_from(start),
+            });
+        }
+
         if !self.check(TokenKind::Identifier) {
-            return Err(
-                self.unexpected("a pattern such as `some(x)`, `none`, `ok(x)`, `fail(x)` or `_`")
-            );
+            return Err(self.unexpected(
+                "a pattern such as `some(x)`, `none`, `(a, b)`, `Point(x: a)` or `_`",
+            ));
         }
 
         let word = self.advance();
+        let followed_by_paren = self.check(TokenKind::LeftParen);
 
         let kind = match word.lexeme.as_str() {
             "none" => PatternKind::None,
             "_" => PatternKind::Wildcard,
-            "some" | "ok" | "fail" => {
-                self.expect(TokenKind::LeftParen, "`(` and a name for the value")?;
+            "some" | "ok" | "fail" if followed_by_paren => {
+                self.advance(); // (
 
-                let name = self.parse_identifier("a name for the value, or `_`")?;
-                let name = (name.name != "_").then_some(name);
+                let inner = Box::new(self.parse_pattern(true)?);
 
                 self.expect_closing(TokenKind::RightParen, ")")?;
 
                 match word.lexeme.as_str() {
-                    "some" => PatternKind::Some(name),
-                    "ok" => PatternKind::Ok(name),
-                    _ => PatternKind::Fail(name),
+                    "some" => PatternKind::Some(inner),
+                    "ok" => PatternKind::Ok(inner),
+                    _ => PatternKind::Fail(inner),
                 }
             }
+            _ if followed_by_paren => {
+                self.advance(); // (
+
+                let mut fields = Vec::new();
+
+                loop {
+                    let field_start = self.start_position();
+                    let name = self.parse_identifier("a field name")?;
+
+                    if !self.eat(TokenKind::Colon) {
+                        return Err(self.unexpected("`:` and a pattern after the field name"));
+                    }
+
+                    let pattern = self.parse_pattern(true)?;
+
+                    fields.push(FieldPattern {
+                        name,
+                        pattern,
+                        span: self.span_from(field_start),
+                    });
+
+                    if !self.eat(TokenKind::Comma) {
+                        break;
+                    }
+                }
+
+                self.expect_closing(TokenKind::RightParen, ")")?;
+
+                PatternKind::Struct {
+                    name: Identifier {
+                        name: word.lexeme,
+                        span: word.span,
+                    },
+                    fields,
+                }
+            }
+            "some" | "ok" | "fail" => {
+                return Err(self.unexpected("`(` and a pattern for the value"));
+            }
+            _ if inside => PatternKind::Binding(Identifier {
+                name: word.lexeme,
+                span: word.span,
+            }),
             other => {
                 return Err(ParseError::new(
                     ParseErrorKind::InvalidPattern {
@@ -551,6 +639,12 @@ impl Parser {
         })
     }
 
+    // Whether a pattern follows rather than a plain name: `(` or `Name(`.
+    fn at_destructuring_pattern(&self) -> bool {
+        self.check(TokenKind::LeftParen)
+            || (self.check(TokenKind::Identifier) && self.peek_kind_at(1) == TokenKind::LeftParen)
+    }
+
     // repeat for each name in expression block | repeat while expression block
     fn parse_loop(&mut self) -> Result<Statement, ParseError> {
         let start = self.start_position();
@@ -562,7 +656,11 @@ impl Parser {
                 self.advance();
                 self.expect(TokenKind::Each, "`each`")?;
 
-                let variable = self.parse_identifier("a loop variable name")?;
+                let target = if self.at_destructuring_pattern() {
+                    LoopTarget::Pattern(self.parse_pattern(false)?)
+                } else {
+                    LoopTarget::Variable(self.parse_identifier("a loop variable name")?)
+                };
 
                 self.expect(TokenKind::In, "`in`")?;
 
@@ -570,7 +668,7 @@ impl Parser {
                 let body = self.parse_block()?;
 
                 Ok(Statement::ForLoop(ForLoop {
-                    variable,
+                    target,
                     iterable,
                     body,
                     span: self.span_from(start),

@@ -1128,13 +1128,8 @@ bebas, semua field wajib ada): `Point(x: 1.0, y: 2.0)`. Field dibaca dengan `p.x
 atau `set titik[2].y to 0.0`. Fungsi list pengubah juga menerima field sebagai target:
 `append(tas.isi, 1)`. Struct tidak boleh memuat dirinya sendiri (langsung maupun lewat `List`).
 
-Tuple mengelompokkan dua nilai atau lebih menurut posisi: tipe `(i32, String)`, literal
-`(1, "a")`, akses `t.0` dan `t.1` (bersarang `t.0.1`). Berguna untuk fungsi yang mengembalikan
-beberapa nilai. Tuple dan struct berperilaku sebagai nilai: assign dan argumen fungsi menyalin
-(penyalinan ditunda sampai ada yang berubah), dan lambda menangkap salinannya. Keduanya dapat
-dibandingkan dengan `is equal to` bila semua isinya dapat dibandingkan, tidak punya urutan, dan
-dicetak `Point(x: 1.0, y: 2.0)` serta `(1, "a")`. Belum ada pencocokan pola (`match`) atau
-penguraian (`let (a, b) be ...`) untuk keduanya; pakai `.0` dan `.1`.
+Tuple mengelompokkan dua nilai atau lebih menurut posisi: tipe `(i32, String)`, literal `(1, "a")`, akses `t.0` dan `t.1` (bersarang `t.0.1`). Berguna untuk fungsi yang mengembalikan beberapa nilai. Tuple dan struct berperilaku sebagai nilai: assign dan argumen fungsi menyalin (penyalinan ditunda sampai ada yang berubah), dan lambda menangkap salinannya. Keduanya dapat dibandingkan dengan `is equal to` bila semua isinya dapat dibandingkan, tidak punya urutan, dan dicetak `Point(x: 1.0, y: 2.0)` serta `(1, "a")`. Keduanya juga bisa
+diurai dan dicocokkan; lihat "Pola untuk tuple dan struct" di bawah.
 
 `zip(a, b)` menghasilkan `List[(A, B)]` dan galat saat jalan bila panjang berbeda;
 `enumerate(x)` menghasilkan `List[(i32, T)]` dari 0; `take(x, n)` dan `drop(x, n)` mengambil atau
@@ -1288,6 +1283,70 @@ match std::fs::read_to_string("missing.txt") {
 keduanya tidak memeriksa apakah semua kemungkinan sudah ditangani. Di MeliLang dan Rust, lupa
 satu kasus adalah error sebelum program berjalan.
 
+### Pola untuk tuple dan struct
+
+Pola boleh bersarang. Di dalam pola, sebuah nama mengikat bagian nilainya, `_` mengabaikannya:
+`(a, b)` untuk tuple, `Point(x: a, y: b)` untuk struct (field boleh dihilangkan atau diurutkan
+bebas; yang hilang dianggap `_`), dan `some(...)`, `ok(...)`, `fail(...)` menerima pola apa saja,
+misalnya `some((a, b))`. Nama telanjang tidak boleh berdiri sendiri sebagai `case`; pakai `_`.
+Kelengkapan dihitung sampai ke dalam pola, jadi `case (some(a), c)` bersama `case (none, c)`
+sudah mencakup semuanya. Tidak ada pola literal (`case 0:`), pola rentang, atau penjaga.
+
+Pola juga bisa dipakai untuk menguraikan: `let (a, b) be pair`, `var (a, b) be pair`,
+`let Point(x: a, y: b) be p`, dan `repeat for each (i, name) in enumerate(names):`. Polanya harus
+selalu cocok (`let some(x) be o` ditolak), tanpa anotasi tipe, dan `let` tidak bisa diubah
+sedangkan `var` bisa. Satu nama tidak boleh muncul dua kali dalam satu pola.
+
+**MeliLang**
+```text
+let pair be (1, "a")
+let (n, s) be pair
+
+let result: Option[(i32, String)] be some((1, "first"))
+
+match result:
+    case some((number, label)):
+        show f"{number} is {label}"
+    case none:
+        show "nothing"
+
+repeat for each (i, name) in enumerate(["Ann", "Bo"]):
+    show f"{i}: {name}"
+```
+
+**Python 3.10+**
+```python
+n, s = pair
+
+match result:
+    case (number, label):
+        print(f"{number} is {label}")
+    case None:
+        print("nothing")
+
+for i, name in enumerate(["Ann", "Bo"]):
+    print(f"{i}: {name}")
+```
+
+**Rust**
+```rust
+let (n, s) = pair;
+
+match result {
+    Some((number, label)) => println!("{} is {}", number, label),
+    None => println!("nothing"),
+}
+
+for (i, name) in ["Ann", "Bo"].iter().enumerate() {
+    println!("{}: {}", i, name);
+}
+```
+
+**JavaScript** menguraikan dengan `const [n, s] = pair;` dan `for (const [i, name] of
+names.entries())`, tetapi tidak punya `match`. **Go** mengembalikan beberapa nilai dengan
+`n, s := f()` dan `for i, name := range names`, tanpa pola bersarang. Hanya MeliLang dan Rust
+memeriksa kelengkapan pola sebelum program berjalan.
+
 ### Input dan file
 
 `ask(prompt)` mencetak prompt, lalu membaca satu baris dari keyboard sebagai `String`.
@@ -1421,9 +1480,9 @@ eksternal, dan bentuknya baru dicek saat berjalan.
 
 - Literal string atau kurung kurawal di dalam `{...}` pada interpolasi (taruh dulu di variabel), dan perbandingan urutan string (`is less than`).
 - Operasi folder dan hapus file.
-- Pola bersarang atau pola literal di `match` (mis. `some(some(x))`, `case 0:`), `match` sebagai ekspresi, operator perambatan galat (`?`), tipe galat buatan sendiri (`Result[T, E]`), `map`, dan `and_then`.
+- Pola literal, pola rentang, pola `or`, dan penjaga (`case 0:`, `case x when ...`) di `match`, `match` sebagai ekspresi, operator perambatan galat (`?`), tipe galat buatan sendiri (`Result[T, E]`), `map`, dan `and_then`.
 - Lambda berblok sebagai argumen langsung (simpan dulu di variabel) dan `if` sebagai ekspresi.
-- Method (`p.panjang()`), struct generik, struct rekursif, nilai bawaan field, `match` atau penguraian untuk tuple dan struct.
+- Method (`p.panjang()`), struct generik, struct rekursif, nilai bawaan field.
 - Konversi tipe eksplisit antara `i32` dan `f32`.
 - Modul bawaan. Baris `use ml` hanya mencatat nama modul.
 
@@ -1481,7 +1540,8 @@ CI (GitHub Actions) menjalankan ketiganya, lalu menjalankan semua program di `ex
 | 21 | Lambda (`function(n) -> ...`), closure (menangkap nilai), `map`, `filter`, `reduce`, `min_by`, `max_by`, fungsi tanpa hasil sebagai nilai | selesai |
 | 22 | Lambda berblok (`function(n) returns T:`), lambda bernama dan rekursif, variabel tangkapan baca-saja, `for_each`, `any`, `all`, `flat_map`, `zip_with` | selesai |
 | 23 | `struct` (`define struct`, `Point(x: 1.0)`, `p.x`, `set p.x to`), tuple (`(i32, String)`, `t.0`), `zip`, `enumerate`, `take`, `drop` | selesai |
-| 24 | Pola bersarang di `match`, penguraian tuple dan struct (`let (a, b) be` `...`, `repeat for each (i, x) in ...`) | tahap selanjutnya |
+| 24 | Pola bersarang di `match`, penguraian tuple dan struct (`let (a, b) be ...`, `repeat for each (i, x) in ...`) | selesai |
+| 25 | `when kondisi then a otherwise b` sebagai ekspresi, kata cadangan `then` | tahap selanjutnya |
 
 ## Lisensi
 

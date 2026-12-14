@@ -54,3 +54,29 @@ append(people, before)
 
 show people[0] is equal to people[1]
 show length(people)
+
+# Destructuring takes a tuple or a struct apart in one line.
+let (low, high) be range
+
+show f"low {low}, high {high}"
+
+let Point(x: px, y: py) be segment.start
+
+show px + py
+
+# Loops can take each item apart too.
+repeat for each (position, name) in enumerate(names):
+    show f"{position + 1}. {name}"
+
+# `match` works on tuples and structs, and patterns can nest.
+let result: Option[(i32, String)] be some((1, "first"))
+
+match result:
+    case some((number, label)):
+        show f"{number} is {label}"
+    case none:
+        show "nothing"
+
+match segment.finish:
+    case Point(y: height):
+        show height

@@ -145,15 +145,20 @@ pub struct MatchStatement { pub scrutinee: Expression, pub cases: Vec<MatchCase>
 pub struct MatchCase { pub pattern: Pattern, pub body: Block, pub span: Span }
 pub struct Pattern { pub kind: PatternKind, pub span: Span }
 pub enum PatternKind {
-    Some(Option<Identifier>),
-    None,
-    Ok(Option<Identifier>),
-    Fail(Option<Identifier>),
     Wildcard,
+    Binding(Identifier),
+    None,
+    Some(Box<Pattern>),
+    Ok(Box<Pattern>),
+    Fail(Box<Pattern>),
+    Tuple(Vec<Pattern>),
+    Struct { name: Identifier, fields: Vec<FieldPattern> },
 }
+pub struct FieldPattern { pub name: Identifier, pub pattern: Pattern, pub span: Span }
+pub struct Destructuring { pub mutable: bool, pub pattern: Pattern, pub value: Expression, pub span: Span }
 ```
 
-Nama `_` pada `some(_)` disimpan sebagai `None` (tidak ada binding). `match` adalah pernyataan, bukan ekspresi.
+`Pattern::bindings()` memberi nama yang diikat, dari kiri ke kanan. `Binding` hanya muncul di dalam pola lain. `Destructuring` adalah `Statement::Destructuring` (`let (a, b) be v`). `match` adalah pernyataan, bukan ekspresi.
 
 ### 4.2. Variable Declaration
 
@@ -377,8 +382,10 @@ repeat for each epoch in 0..100:
 Struktur:
 
 ```rust
+pub enum LoopTarget { Variable(Identifier), Pattern(Pattern) }
+
 pub struct ForLoop {
-    pub variable: String,
+    pub target: LoopTarget,
     pub iterable: Expression,
     pub body: Block,
     pub span: Span,

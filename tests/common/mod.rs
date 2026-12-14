@@ -219,17 +219,7 @@ pub fn stmt(s: &Statement) -> String {
             let mut out = format!("(match {}", expr(&m.scrutinee));
 
             for case in &m.cases {
-                let name = |n: &Option<Identifier>| match n {
-                    Some(identifier) => identifier.name.clone(),
-                    None => "_".to_string(),
-                };
-                let pattern = match &case.pattern.kind {
-                    PatternKind::Some(n) => format!("some({})", name(n)),
-                    PatternKind::None => "none".to_string(),
-                    PatternKind::Ok(n) => format!("ok({})", name(n)),
-                    PatternKind::Fail(n) => format!("fail({})", name(n)),
-                    PatternKind::Wildcard => "_".to_string(),
-                };
+                let pattern = pattern_text(&case.pattern);
 
                 out.push_str(&format!(" (case {} {})", pattern, block(&case.body)));
             }
@@ -237,9 +227,22 @@ pub fn stmt(s: &Statement) -> String {
             out.push(')');
             out
         }
+        Statement::Destructuring(d) => format!(
+            "({} {} {})",
+            if d.mutable {
+                "var-pattern"
+            } else {
+                "let-pattern"
+            },
+            pattern_text(&d.pattern),
+            expr(&d.value)
+        ),
         Statement::ForLoop(f) => format!(
             "(for {} {} {})",
-            f.variable.name,
+            match &f.target {
+                LoopTarget::Variable(name) => name.name.clone(),
+                LoopTarget::Pattern(pattern) => pattern_text(pattern),
+            },
             expr(&f.iterable),
             block(&f.body)
         ),
@@ -289,4 +292,29 @@ pub fn err(source: &str) -> ParseError {
 
 pub fn err_kind(source: &str) -> ParseErrorKind {
     err(source).kind
+}
+
+// Prints a pattern the way it is written: `some((a, _))`, `Point(x: a)`.
+pub fn pattern_text(pattern: &Pattern) -> String {
+    match &pattern.kind {
+        PatternKind::Wildcard => "_".to_string(),
+        PatternKind::Binding(name) => name.name.clone(),
+        PatternKind::None => "none".to_string(),
+        PatternKind::Some(inner) => format!("some({})", pattern_text(inner)),
+        PatternKind::Ok(inner) => format!("ok({})", pattern_text(inner)),
+        PatternKind::Fail(inner) => format!("fail({})", pattern_text(inner)),
+        PatternKind::Tuple(items) => {
+            let items: Vec<String> = items.iter().map(pattern_text).collect();
+
+            format!("({})", items.join(", "))
+        }
+        PatternKind::Struct { name, fields } => {
+            let fields: Vec<String> = fields
+                .iter()
+                .map(|f| format!("{}: {}", f.name.name, pattern_text(&f.pattern)))
+                .collect();
+
+            format!("{}({})", name.name, fields.join(", "))
+        }
+    }
 }

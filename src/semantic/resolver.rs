@@ -6,14 +6,6 @@ use crate::span::{Position, Span};
 
 // Functions that exist in every program. 
 // They live in a scope outside the program's own, so a program may define a name of its own that hides one.
-// The name a pattern gives to the value inside, if it has one.
-fn pattern_binding(pattern: &Pattern) -> Option<&Identifier> {
-    match &pattern.kind {
-        PatternKind::Some(name) | PatternKind::Ok(name) | PatternKind::Fail(name) => name.as_ref(),
-        PatternKind::None | PatternKind::Wildcard => None,
-    }
-}
-
 // The built-ins that change the list named by their first argument.
 #[derive(Clone, Copy)]
 enum Mutation {
@@ -264,20 +256,32 @@ impl Resolver {
                 self.visit_expression(&node.scrutinee);
 
                 for case in &node.cases {
+                    self.visit_pattern(&case.pattern);
                     self.in_scope(false, |this| {
-                        if let Some(binding) = pattern_binding(&case.pattern) {
-                            this.declare(binding, SymbolKind::Variable { mutable: false });
-                        }
-
+                        this.declare_pattern(&case.pattern, false);
                         this.visit_statements(&case.body.statements);
                     });
                 }
+            }
+            Statement::Destructuring(node) => {
+                // The value is read before the new names exist: `let (a, b) be (b, a)`.
+                self.visit_expression(&node.value);
+                self.visit_pattern(&node.pattern);
+                self.declare_pattern(&node.pattern, node.mutable);
             }
             Statement::ForLoop(node) => {
                 self.visit_expression(&node.iterable);
                 self.loop_depth += 1;
                 self.in_scope(false, |this| {
-                    this.declare(&node.variable, SymbolKind::Variable { mutable: false });
+                    match &node.target {
+                        LoopTarget::Variable(variable) => {
+                            this.declare(variable, SymbolKind::Variable { mutable: false })
+                        }
+                        LoopTarget::Pattern(pattern) => {
+                            this.visit_pattern(pattern);
+                            this.declare_pattern(pattern, false);
+                        }
+                    }
                     this.visit_statements(&node.body.statements);
                 });
                 self.loop_depth -= 1;
@@ -465,6 +469,57 @@ impl Resolver {
                     if let StringPart::Expression(expression) = part {
                         self.visit_expression(expression);
                     }
+                }
+            }
+        }
+    }
+
+    // Declares the names of a pattern; a name used twice in one pattern is reported once.
+    fn declare_pattern(&mut self, pattern: &Pattern, mutable: bool) {
+        let mut seen: Vec<&str> = Vec::new();
+
+        for binding in pattern.bindings() {
+            if seen.contains(&binding.name.as_str()) {
+                self.error(
+                    SemanticErrorKind::DuplicatePatternBinding {
+                        name: binding.name.clone(),
+                    },
+                    binding.span,
+                );
+
+                continue;
+            }
+
+            seen.push(&binding.name);
+            self.declare(binding, SymbolKind::Variable { mutable });
+        }
+    }
+
+    // `Point(x: a)` in a pattern must name a struct.
+    fn visit_pattern(&mut self, pattern: &Pattern) {
+        match &pattern.kind {
+            PatternKind::Wildcard | PatternKind::None | PatternKind::Binding(_) => {}
+            PatternKind::Some(inner) | PatternKind::Ok(inner) | PatternKind::Fail(inner) => {
+                self.visit_pattern(inner)
+            }
+            PatternKind::Tuple(items) => {
+                for item in items {
+                    self.visit_pattern(item);
+                }
+            }
+            PatternKind::Struct { name, fields } => {
+                match self.resolve(name) {
+                    Some(symbol) if symbol.kind != SymbolKind::Struct => self.error(
+                        SemanticErrorKind::NotAStruct {
+                            name: name.name.clone(),
+                        },
+                        name.span,
+                    ),
+                    _ => {}
+                }
+
+                for field in fields {
+                    self.visit_pattern(&field.pattern);
                 }
             }
         }

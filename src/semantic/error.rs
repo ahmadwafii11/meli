@@ -54,6 +54,10 @@ pub enum SemanticErrorKind {
     ExpectedList { found: Type }, // `append(xs, v)` where `xs` is not a List.
     NotMatchable { found: Type }, // `match` on something than an Option or a Result.
     PatternTypeMismatch { pattern: &'static str, found: Type }, // `case ok(x)` on an Option, and so on.
+    StructPatternMismatch { name: String, found: Type }, // with another name.
+    PatternArityMismatch { expected: usize, found: usize }, // `case (a, b, c)` for a tuple of two.
+    DuplicatePatternBinding { name: String }, // `(a, a)`: one name bound twice by the same pattern.
+    RefutablePattern, // `let some(x) be ...` or `repeat for each some(x) in ...`: the pattern may not fit.
     NonExhaustiveMatch { missing: Vec<&'static str> }, // A `match` that leaves a possibility out.
     UnreachableCase, // A `case` that can never run: it repeats an earlier one or follows `case _`.
     ExpectedKind {needs: &'static str, found: Type }, // A built-in that needs an Option, a Result or a List was given something else.
@@ -173,14 +177,29 @@ impl fmt::Display for SemanticErrorKind {
             SemanticErrorKind::ExpectedTensor { found, needs } => write!(f, "expected {needs}, found {found}"),
             SemanticErrorKind::NotMatchable { found } => write!(f, "cannot match on {found}; `match` works on an Option or a Result"),
             SemanticErrorKind::PatternTypeMismatch { pattern, found } => write!(f, "the pattern `{pattern}` does not fit {found}"),
+            SemanticErrorKind::StructPatternMismatch { name, found } =>  write!(f, "the pattern `{name}(...)` does not fit {found}"),
+            SemanticErrorKind::PatternArityMismatch { expected, found } => write!(f, "this pattern has {found} parts but the tuple has {expected}"),
+            SemanticErrorKind::DuplicatePatternBinding { name } => write!(f, "the name `{name}` is bound more than once in this pattern"),
+            SemanticErrorKind::RefutablePattern => write!(f, "this pattern may not fit every value; use `match` for patterns such as `some(x)` or `none`"),
             SemanticErrorKind::NonExhaustiveMatch { missing } => {
-                let list: Vec<String> = missing.iter().map(|m| format!("`case {m}:`")).collect();
+                let list: Vec<String> = missing
+                    .iter()
+                    .filter(|m| **m != "_")
+                    .map(|m| format!("`case {m}:`"))
+                    .collect();
 
-                write!(
-                    f,
-                    "this match does not cover every possibility; add {} or `case _:`",
-                    list.join(" and ")
-                )
+                if list.is_empty() {
+                    write!(
+                        f,
+                        "this match does not cover every possibility; add `case _:`"
+                    )
+                } else {
+                    write!(
+                        f,
+                        "this match does not cover every possibility; add {} or `case _:`",
+                        list.join(" and ")
+                    )
+                }
             }
             SemanticErrorKind::UnreachableCase => write!(f, "this case can never run because an earlier case already covers it"),
             SemanticErrorKind::ExpectedKind { needs, found } => write!(f, "expected {needs}, found {found}"),

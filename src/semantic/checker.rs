@@ -17,7 +17,7 @@ pub fn check(program: &Program) -> Result<(), Vec<SemanticError>> {
 }
 
 // Type checking alone. 
-// It expects names to be valid; a name it cannot find is skipped silently (see `check` for the full pipeline).
+// It expects names to be valid;  a name it cannot find is skipped silently (see `check` for the full pipeline).
 pub fn check_types(program: &Program) -> Result<(), Vec<SemanticError>> {
     let mut checker = Checker {
         scopes: ScopeStack::new(),
@@ -249,7 +249,9 @@ enum Builtin {
     FileExists,
 
     Append, // `append(xs, v)`: adds to the end of a `var` List.
-    Split, // `split(s, separator)`, `join(list, separator)`, `lines(s)`.
+
+    // `split(s, separator)`, `join(list, separator)`, `lines(s)`.
+    Split,
     Join,
     Lines,
 
@@ -597,101 +599,61 @@ impl Checker {
     fn check_match(&mut self, node: &MatchStatement) {
         let scrutinee = self.value_type(&node.scrutinee);
 
-        // The type of the value inside `some(...)` and `ok(...)`.
-        let (is_option, inner) = match &scrutinee {
-            Type::Option(inner) => (Some(true), (**inner).clone()),
-            Type::Result(inner) => (Some(false), (**inner).clone()),
-            Type::Error => (None, Type::Error),
+        let ty = match scrutinee {
+            Type::Option(_) | Type::Result(_) | Type::Tuple(_) | Type::Struct(_) | Type::Error => {
+                scrutinee
+            }
             other => {
                 self.error(
-                    SemanticErrorKind::NotMatchable {
-                        found: other.clone(),
-                    },
+                    SemanticErrorKind::NotMatchable { found: other },
                     node.scrutinee.span(),
                 );
 
-                (None, Type::Error)
+                Type::Error
             }
         };
-        let known = is_option.is_some();
+        let known = !has_error(&ty);
 
-        // Whether `some`/`ok` and `none`/`fail` were seen, in that order.
-        let (mut first, mut second, mut wildcard) = (false, false, false);
+        let mut rows: Vec<Vec<Pat>> = Vec::new(); // The cases that fit, as plain patterns, for the coverage checks below.
 
         for case in &node.cases {
-            let pattern = &case.pattern;
-            let mut binding_type = Type::Error;
+            let (bindings, fits) = self.pattern_bindings(&case.pattern, &ty);
 
-            let seen = match (&pattern.kind, is_option) {
-                (PatternKind::Wildcard, _) => None,
-                (PatternKind::Some(_), Some(true)) | (PatternKind::Ok(_), Some(false)) => {
-                    binding_type = inner.clone();
+            if fits && known {
+                let pat = normalize(&case.pattern, &ty);
 
-                    Some(&mut first)
+                if !useful(&rows, std::slice::from_ref(&ty), std::slice::from_ref(&pat)) {
+                    self.error(SemanticErrorKind::UnreachableCase, case.pattern.span);
                 }
-                (PatternKind::None, Some(true)) | (PatternKind::Fail(_), Some(false)) => {
-                    if matches!(pattern.kind, PatternKind::Fail(_)) {
-                        binding_type = Type::String;
-                    }
 
-                    Some(&mut second)
-                }
-                (kind, _) => {
-                    if known {
-                        self.error(
-                            SemanticErrorKind::PatternTypeMismatch {
-                                pattern: pattern_text(kind),
-                                found: scrutinee.clone(),
-                            },
-                            pattern.span,
-                        );
-                    }
-
-                    None
-                }
-            };
-
-            match seen {
-                Some(flag) => {
-                    if *flag || wildcard {
-                        self.error(SemanticErrorKind::UnreachableCase, pattern.span);
-                    }
-
-                    *flag = true;
-                }
-                None if matches!(pattern.kind, PatternKind::Wildcard) => {
-                    if wildcard || (first && second) {
-                        self.error(SemanticErrorKind::UnreachableCase, pattern.span);
-                    }
-
-                    wildcard = true;
-                }
-                None => {}
+                rows.push(vec![pat]);
             }
 
             self.in_scope(false, |this| {
-                if let Some(binding) = pattern_binding_name(&pattern.kind) {
-                    this.declare(binding, Entry::Value(binding_type));
+                for (name, binding) in bindings {
+                    this.declare(&name, Entry::Value(binding));
                 }
 
                 this.check_statements(&case.body.statements);
             });
         }
 
-        if known && !wildcard {
-            let (first_name, second_name) = if is_option == Some(true) {
-                ("some(value)", "none")
-            } else {
-                ("ok(value)", "fail(message)")
-            };
-            let mut missing = Vec::new();
+        if known {
+            let mut missing: Vec<&'static str> = Vec::new();
 
-            if !first {
-                missing.push(first_name);
-            }
+            for ctor in all_ctors(&ty) {
+                let arity = ctor_fields(&ctor, &ty).len();
+                let query = Pat::Ctor(ctor.clone(), vec![Pat::Wild; arity]);
 
-            if !second {
-                missing.push(second_name);
+                if useful(&rows, std::slice::from_ref(&ty), &[query]) {
+                    missing.push(match (&ctor, &ty) {
+                        (Ctor::Some, _) => "some(value)",
+                        (Ctor::None, _) => "none",
+                        (Ctor::Ok, _) => "ok(value)",
+                        (Ctor::Fail, _) => "fail(message)",
+                        _ => "_",
+                    });
+                }
             }
 
             if !missing.is_empty() {
@@ -701,6 +663,180 @@ impl Checker {
                 );
             }
         }
+    }
+
+    // Checks `pattern` against the type of the value and gives the names it binds with their types, and whether the pattern fits at all. 
+    // Every name is returned even after a mistake, so the body of the case does not report them as unknown.
+    fn pattern_bindings(&mut self, pattern: &Pattern, ty: &Type) -> (Vec<(String, Type)>, bool) {
+        let mut bindings = Vec::new();
+        let fits = self.check_pattern(pattern, ty, &mut bindings);
+
+        for name in pattern.bindings() {
+            if !bindings.iter().any(|(known, _)| *known == name.name) {
+                bindings.push((name.name.clone(), Type::Error));
+            }
+        }
+
+        (bindings, fits)
+    }
+
+    fn check_pattern(
+        &mut self,
+        pattern: &Pattern,
+        ty: &Type,
+        bindings: &mut Vec<(String, Type)>,
+    ) -> bool {
+        let mismatch = |this: &mut Self, text: &'static str| {
+            if !ty.is_error() {
+                this.error(
+                    SemanticErrorKind::PatternTypeMismatch {
+                        pattern: text,
+                        found: ty.clone(),
+                    },
+                    pattern.span,
+                );
+            }
+
+            false
+        };
+
+        match &pattern.kind {
+            PatternKind::Wildcard => true,
+            PatternKind::Binding(name) => {
+                if !bindings.iter().any(|(known, _)| *known == name.name) {
+                    bindings.push((name.name.clone(), ty.clone()));
+                }
+
+                true
+            }
+            PatternKind::None => match ty {
+                Type::Option(_) | Type::Error => true,
+                _ => mismatch(self, "none"),
+            },
+            PatternKind::Some(inner) => match ty {
+                Type::Option(value) => self.check_pattern(inner, value, bindings),
+                Type::Error => self.check_pattern(inner, &Type::Error, bindings),
+                _ => mismatch(self, "some(...)"),
+            },
+            PatternKind::Ok(inner) => match ty {
+                Type::Result(value) => self.check_pattern(inner, value, bindings),
+                Type::Error => self.check_pattern(inner, &Type::Error, bindings),
+                _ => mismatch(self, "ok(...)"),
+            },
+            PatternKind::Fail(inner) => match ty {
+                Type::Result(_) => self.check_pattern(inner, &Type::String, bindings),
+                Type::Error => self.check_pattern(inner, &Type::Error, bindings),
+                _ => mismatch(self, "fail(...)"),
+            },
+            PatternKind::Tuple(items) => match ty {
+                Type::Tuple(types) if types.len() == items.len() => {
+                    let mut fits = true;
+
+                    for (item, item_type) in items.iter().zip(types) {
+                        fits &= self.check_pattern(item, item_type, bindings);
+                    }
+
+                    fits
+                }
+                Type::Tuple(types) => {
+                    self.error(
+                        SemanticErrorKind::PatternArityMismatch {
+                            expected: types.len(),
+                            found: items.len(),
+                        },
+                        pattern.span,
+                    );
+
+                    false
+                }
+                Type::Error => {
+                    for item in items {
+                        self.check_pattern(item, &Type::Error, bindings);
+                    }
+
+                    true
+                }
+                _ => mismatch(self, "(...)"),
+            },
+            PatternKind::Struct { name, fields } => match ty {
+                Type::Struct(info) if info.name == name.name => {
+                    let mut fits = true;
+                    let mut given: Vec<&str> = Vec::new();
+
+                    for field in fields {
+                        if given.contains(&field.name.name.as_str()) {
+                            self.error(
+                                SemanticErrorKind::DuplicateFieldValue {
+                                    field: field.name.name.clone(),
+                                },
+                                field.name.span,
+                            );
+                            fits = false;
+
+                            continue;
+                        }
+
+                        given.push(&field.name.name);
+
+                        match info
+                            .fields
+                            .iter()
+                            .find(|(known, _)| *known == field.name.name)
+                        {
+                            Some((_, field_type)) => {
+                                fits &= self.check_pattern(&field.pattern, field_type, bindings);
+                            }
+                            None => {
+                                self.error(
+                                    SemanticErrorKind::UnknownField {
+                                        type_name: info.name.clone(),
+                                        field: field.name.name.clone(),
+                                    },
+                                    field.name.span,
+                                );
+                                fits = false;
+                            }
+                        }
+                    }
+
+                    fits
+                }
+                Type::Error => {
+                    for field in fields {
+                        self.check_pattern(&field.pattern, &Type::Error, bindings);
+                    }
+
+                    true
+                }
+                other => {
+                    self.error(
+                        SemanticErrorKind::StructPatternMismatch {
+                            name: name.name.clone(),
+                            found: other.clone(),
+                        },
+                        pattern.span,
+                    );
+
+                    false
+                }
+            },
+        }
+    }
+
+    // A pattern that must always match (`let (a, b) be ...`, `repeat for each (i, x) in ...`).
+    // Gives the names it binds with their types.
+    fn check_irrefutable(&mut self, pattern: &Pattern, ty: &Type) -> Vec<(String, Type)> {
+        let (bindings, fits) = self.pattern_bindings(pattern, ty);
+
+        if fits && !has_error(ty) {
+            let pat = normalize(pattern, ty);
+
+            if useful(&[vec![pat]], std::slice::from_ref(ty), &[Pat::Wild]) {
+                self.error(SemanticErrorKind::RefutablePattern, pattern.span);
+            }
+        }
+
+        bindings
     }
 
     // `List[T]`
@@ -829,6 +965,14 @@ impl Checker {
                 }
             }
             Statement::Match(node) => self.check_match(node),
+            Statement::Destructuring(node) => {
+                let ty = self.value_type(&node.value);
+                let bindings = self.check_irrefutable(&node.pattern, &ty);
+
+                for (name, binding) in bindings {
+                    self.declare(&name, Entry::Value(binding));
+                }
+            }
             Statement::ForLoop(node) => {
                 let iterable = self.value_type(&node.iterable);
 
@@ -846,8 +990,16 @@ impl Checker {
                     }
                 };
 
+                let bindings = match &node.target {
+                    LoopTarget::Variable(name) => vec![(name.name.clone(), variable)],
+                    LoopTarget::Pattern(pattern) => self.check_irrefutable(pattern, &variable),
+                };
+
                 self.in_scope(false, |this| {
-                    this.declare(&node.variable.name, Entry::Value(variable));
+                    for (name, binding) in bindings {
+                        this.declare(&name, Entry::Value(binding));
+                    }
+
                     this.check_statements(&node.body.statements);
                 });
             }
@@ -2890,24 +3042,175 @@ fn operator_text(operator: BinaryOperator) -> &'static str {
     }
 }
 
-// How a pattern is written, for messages.
-fn pattern_text(kind: &PatternKind) -> &'static str {
-    match kind {
-        PatternKind::Some(_) => "some(...)",
-        PatternKind::None => "none",
-        PatternKind::Ok(_) => "ok(...)",
-        PatternKind::Fail(_) => "fail(...)",
-        PatternKind::Wildcard => "_",
+// A pattern reduced to what decides whether cases cover each other: a wildcard (a name or `_`), or a constructor with the patterns of its parts.
+#[derive(Debug, Clone, PartialEq)]
+enum Pat {
+    Wild,
+    Ctor(Ctor, Vec<Pat>),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum Ctor {
+    Some,
+    None,
+    Ok,
+    Fail,
+    Tuple(usize),
+    Struct,
+}
+
+// Whether the type is, or holds, one that could not be worked out. 
+// Coverage is not judged then.
+fn has_error(ty: &Type) -> bool {
+    match ty {
+        Type::Error => true,
+        Type::Option(inner) | Type::Result(inner) => has_error(inner),
+        Type::Tuple(items) => items.iter().any(has_error),
+        Type::Struct(info) => info.fields.iter().any(|(_, field)| has_error(field)),
+        _ => false,
     }
 }
 
-// The name a pattern gives to the value inside, if it has one.
-fn pattern_binding_name(kind: &PatternKind) -> Option<&str> {
-    match kind {
-        PatternKind::Some(name) | PatternKind::Ok(name) | PatternKind::Fail(name) => {
-            name.as_ref().map(|identifier| identifier.name.as_str())
+// All the constructors a value of this type can have. 
+// Empty when that is not known.
+fn all_ctors(ty: &Type) -> Vec<Ctor> {
+    match ty {
+        Type::Option(_) => vec![Ctor::Some, Ctor::None],
+        Type::Result(_) => vec![Ctor::Ok, Ctor::Fail],
+        Type::Tuple(items) => vec![Ctor::Tuple(items.len())],
+        Type::Struct(_) => vec![Ctor::Struct],
+        _ => Vec::new(),
+    }
+}
+
+// The types of the parts of a constructor of `ty`.
+fn ctor_fields(ctor: &Ctor, ty: &Type) -> Vec<Type> {
+    match (ctor, ty) {
+        (Ctor::Some, Type::Option(inner)) | (Ctor::Ok, Type::Result(inner)) => {
+            vec![(**inner).clone()]
         }
-        PatternKind::None | PatternKind::Wildcard => None,
+        (Ctor::Fail, _) => vec![Type::String],
+        (Ctor::Tuple(_), Type::Tuple(items)) => items.clone(),
+        (Ctor::Struct, Type::Struct(info)) => {
+            info.fields.iter().map(|(_, ty)| ty.clone()).collect()
+        }
+        _ => Vec::new(),
+    }
+}
+
+// The pattern as constructors and wildcards. 
+// The pattern must already fit `ty`.
+fn normalize(pattern: &Pattern, ty: &Type) -> Pat {
+    match (&pattern.kind, ty) {
+        (PatternKind::None, _) => Pat::Ctor(Ctor::None, Vec::new()),
+        (PatternKind::Some(inner), Type::Option(value)) => {
+            Pat::Ctor(Ctor::Some, vec![normalize(inner, value)])
+        }
+        (PatternKind::Ok(inner), Type::Result(value)) => {
+            Pat::Ctor(Ctor::Ok, vec![normalize(inner, value)])
+        }
+        (PatternKind::Fail(inner), _) => {
+            Pat::Ctor(Ctor::Fail, vec![normalize(inner, &Type::String)])
+        }
+        (PatternKind::Tuple(items), Type::Tuple(types)) => Pat::Ctor(
+            Ctor::Tuple(items.len()),
+            items
+                .iter()
+                .zip(types)
+                .map(|(item, ty)| normalize(item, ty))
+                .collect(),
+        ),
+        (PatternKind::Struct { fields, .. }, Type::Struct(info)) => Pat::Ctor(
+            Ctor::Struct,
+            info.fields
+                .iter()
+                .map(|(name, field_type)| {
+                    match fields.iter().find(|field| field.name.name == *name) {
+                        Some(field) => normalize(&field.pattern, field_type),
+                        None => Pat::Wild,
+                    }
+                })
+                .collect(),
+        ),
+        _ => Pat::Wild,
+    }
+}
+
+// Keeps the rows that start with `ctor` (without it) and those that start with a wildcard (with `arity` wildcards in its place).
+fn specialize(matrix: &[Vec<Pat>], ctor: &Ctor, arity: usize) -> Vec<Vec<Pat>> {
+    let mut rows = Vec::new();
+
+    for row in matrix {
+        match &row[0] {
+            Pat::Ctor(head, parts) if head == ctor => {
+                let mut next = parts.clone();
+
+                next.extend_from_slice(&row[1..]);
+                rows.push(next);
+            }
+            Pat::Ctor(..) => {}
+            Pat::Wild => {
+                let mut next = vec![Pat::Wild; arity];
+
+                next.extend_from_slice(&row[1..]);
+                rows.push(next);
+            }
+        }
+    }
+
+    rows
+}
+
+// Whether some value matches the pattern vector `query` and none of the rows of `matrix`.
+// With a wildcard query this asks whether the rows leave anything out; with a case as the query it asks whether the case can ever run. Types decide when every constructor has been seen.
+fn useful(matrix: &[Vec<Pat>], types: &[Type], query: &[Pat]) -> bool {
+    let Some(ty) = types.first() else {
+        return matrix.is_empty();
+    };
+
+    match &query[0] {
+        Pat::Ctor(ctor, parts) => {
+            let mut next_types = ctor_fields(ctor, ty);
+            let rows = specialize(matrix, ctor, next_types.len());
+            let mut next_query = parts.clone();
+
+            next_types.extend_from_slice(&types[1..]);
+            next_query.extend_from_slice(&query[1..]);
+
+            useful(&rows, &next_types, &next_query)
+        }
+        Pat::Wild => {
+            let all = all_ctors(ty);
+            let seen: Vec<&Ctor> = matrix
+                .iter()
+                .filter_map(|row| match &row[0] {
+                    Pat::Ctor(ctor, _) => Some(ctor),
+                    Pat::Wild => None,
+                })
+                .collect();
+
+            if !all.is_empty() && all.iter().all(|ctor| seen.contains(&ctor)) {
+                return all.iter().any(|ctor| {
+                    let mut next_types = ctor_fields(ctor, ty);
+                    let rows = specialize(matrix, ctor, next_types.len());
+                    let mut next_query = vec![Pat::Wild; next_types.len()];
+
+                    next_types.extend_from_slice(&types[1..]);
+                    next_query.extend_from_slice(&query[1..]);
+
+                    useful(&rows, &next_types, &next_query)
+                });
+            }
+
+            // Some constructor is missing from the first column: only the rows that start with a wildcard can cover the values that have it.
+            let rows: Vec<Vec<Pat>> = matrix
+                .iter()
+                .filter(|row| row[0] == Pat::Wild)
+                .map(|row| row[1..].to_vec())
+                .collect();
+
+            useful(&rows, &types[1..], &query[1..])
+        }
     }
 }
 
